@@ -8,11 +8,10 @@ binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
 # Saved reply templates and Calendly links, shared by every device.
-# Create it once with:  npx wrangler kv namespace create REPLIES
-# then paste the id it prints below.
+# Created in the Cloudflare dashboard: Storage & databases > Workers KV > REPLIES.
 [[kv_namespaces]]
 binding = "REPLIES"
-id = "PASTE_ID_HERE"
+id = "240a59329ad1469e814e5c81dbc41fce"
 
 # Secrets are NOT stored here. Set them with:
 #   npx wrangler secret put PLUSVIBE_API_KEY

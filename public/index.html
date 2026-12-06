@@ -305,14 +305,21 @@ function allClients() {
 const WINDOW_DAYS = 7;
 async function loadThreads(more = false) {
   const box = $('#threads');
-  if (!more) { state.cursor = null; state.threads = []; box.innerHTML = '<div class="empty">Loading…</div>'; }
+  // Show the last-seen inbox instantly (stale-while-revalidate); the first fresh page replaces it.
+  let stale = false;
+  if (!more) {
+    state.cursor = null; state.threads = [];
+    try { state.threads = JSON.parse(localStorage.getItem('threads:' + state.filter) || '[]'); } catch {}
+    stale = state.threads.length > 0;
+    if (stale) renderThreads(); else box.innerHTML = '<div class="empty">Loading…</div>';
+  }
   try {
     // Only the last 7 days are loaded, to stay well under PlusVibe's rate limit.
     // Threads come newest first, so paging stops at the first one older than that.
     const filter = state.filter, run = (state.loadRun = (state.loadRun || 0) + 1);
     const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
     for (let page = 0; page < 5; page++) {
-      if (page > 0) await new Promise((r) => setTimeout(r, 600)); // pace the requests
+      if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
       if (state.loadRun !== run) return;
       const q = new URLSearchParams({ filter });
       if ((more || page > 0) && state.cursor) q.set('cursor', state.cursor);
@@ -320,7 +327,9 @@ async function loadThreads(more = false) {
       if (state.loadRun !== run) return; // a newer load (tab change or refresh) took over
       const data = r.data || [];
       const recent = data.filter((t) => { const ts = Date.parse((t.latest_message || {}).timestamp); return isNaN(ts) || ts >= cutoff; });
+      if (stale) { state.threads = []; stale = false; }
       state.threads.push(...recent);
+      if (!more) localStorage.setItem('threads:' + filter, JSON.stringify(state.threads));
       state.cursor = r.has_more && recent.length === data.length ? r.next_starting_after : null;
       renderThreads();
       if (!state.cursor) break;

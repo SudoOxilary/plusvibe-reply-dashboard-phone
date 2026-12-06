@@ -74,6 +74,10 @@
   .sub:empty { display:none; }
   .row .camp { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .msg.camp { border:1px dashed var(--muted); }
+  .lbl { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:999px; margin-right:6px; vertical-align:middle; background:var(--them); color:var(--muted); }
+  .lbl.INTERESTED { background:#dcfce7; color:#166534; }
+  .lbl.NOT_INTERESTED { background:#fee2e2; color:#991b1b; }
+  .lbl.WARM_FUP { background:#fef3c7; color:#92400e; }
   .msg .msubj { font-weight:600; margin-bottom:4px; white-space:normal; }
   .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:flex-end; z-index:10; }
   .sheet-bg.on { display:flex; }
@@ -348,7 +352,15 @@ async function loadThreads(more = false) {
 }
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
 const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
-const inTab = (t) => state.filter === 'unread' ? t.is_unread : state.filter === 'received' ? (t.latest_message || {}).type === 'received' : true;
+// PlusVibe labels every thread; out-of-office and auto-replies are hidden unless toggled on.
+const AUTO_LABELS = new Set(['OUT_OF_OFFICE', 'AUTOMATIC_REPLY']);
+// "NOT_INTERESTED" -> "Not interested"; WARM_FUP is PlusVibe's "warm follow-up".
+const labelText = (l) => l === 'WARM_FUP' ? 'Warm follow-up' : String(l).replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+const labelBadge = (t) => t.label ? `<span class="lbl ${esc(String(t.label).toUpperCase())}">${esc(labelText(t.label))}</span>` : '';
+const isAuto = (t) => AUTO_LABELS.has(String(t.label || '').toUpperCase());
+state.showAuto = localStorage.getItem('showAuto') === '1';
+const inTabRaw = (t) => state.filter === 'unread' ? t.is_unread : state.filter === 'received' ? (t.latest_message || {}).type === 'received' : true;
+const inTab = (t) => inTabRaw(t) && (state.showAuto || !isAuto(t));
 function renderClients() {
   const counts = new Map();
   const tabThreads = state.threads.filter(inTab);
@@ -368,6 +380,11 @@ $('#clients').addEventListener('click', (ev) => {
   localStorage.setItem('client', state.client);
   renderThreads();
 });
+function autoToggle() {
+  const n = state.threads.filter((t) => isAuto(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
+  if (!n) return '';
+  return `<div class="more"><button id="autoBtn">${state.showAuto ? 'Hide' : 'Show'} ${n} out-of-office / auto ${n === 1 ? 'reply' : 'replies'}</button></div>`;
+}
 function renderThreads() {
   const box = $('#threads');
   renderClients();
@@ -375,7 +392,7 @@ function renderThreads() {
   const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => inTab(t) && (!state.client || threadClient(t) === state.client));
   if (!shown.length) {
     box.innerHTML = `<div class="empty">${state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
-      + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
+      + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
     return;
   }
   box.innerHTML = shown.map(([t, i]) => {
@@ -384,13 +401,18 @@ function renderThreads() {
     return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">
       <div class="top"><span class="who">${esc(who || '(unknown)')}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
       ${t.campaign_id && campaignName(t.campaign_id) ? `<div class="camp">${esc(campaignName(t.campaign_id))}</div>` : ''}
-      <div class="subj">${esc(lm.subject)}</div>
+      <div class="subj">${labelBadge(t)}${esc(lm.subject)}</div>
       <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(lm.preview)}</div>
     </button>`;
-  }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
+  }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
 }
 $('#threads').addEventListener('click', (ev) => {
   if (ev.target.closest('#moreBtn')) return loadThreads(true);
+  if (ev.target.closest('#autoBtn')) {
+    state.showAuto = !state.showAuto;
+    localStorage.setItem('showAuto', state.showAuto ? '1' : '');
+    return renderThreads();
+  }
   const row = ev.target.closest('.row');
   if (row) openThread(state.threads[row.dataset.i]);
 });
@@ -436,7 +458,7 @@ async function openThread(t) {
 }
 function renderThreadSub() {
   const t = state.current;
-  $('#threadSub').textContent = (t && campaignName(t.campaign_id)) || '';
+  $('#threadSub').innerHTML = (t && t.label ? labelBadge(t) : '') + esc((t && campaignName(t.campaign_id)) || '');
 }
 function isMine(e) {
   if (e._camp) return true;

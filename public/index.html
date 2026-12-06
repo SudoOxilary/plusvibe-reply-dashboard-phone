@@ -28,6 +28,12 @@
   .tabs { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); }
   .tabs button { padding:6px 12px; border-radius:999px; font-size:14px; border:1px solid var(--line); }
   .tabs button.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+  .clients { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .clients::-webkit-scrollbar { display:none; }
+  .clients:empty { display:none; }
+  .clients button { flex:none; padding:5px 11px; border-radius:999px; font-size:13px; border:1px solid var(--line); white-space:nowrap; }
+  .clients button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .clients button .n { opacity:.7; margin-left:4px; }
   .scroll { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; }
   .row { display:block; width:100%; text-align:left; padding:12px 14px; border-bottom:1px solid var(--line); }
   .row .top { display:flex; gap:8px; align-items:baseline; }
@@ -108,6 +114,7 @@
     <button data-f="unread">Unread</button>
     <button data-f="all">All</button>
   </div>
+  <div class="clients" id="clients"></div>
   <div class="scroll" id="threads"></div>
 </section>
 
@@ -181,7 +188,7 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
-const state = { filter: 'received', cursor: null, threads: [], current: null, emails: [], campaigns: new Map() };
+const state = { client: localStorage.getItem('client') || '', filter: 'received', cursor: null, threads: [], current: null, emails: [], campaigns: new Map() };
 const store = {
   get pw() { return localStorage.getItem('pw') || ''; },
   set pw(v) { v ? localStorage.setItem('pw', v) : localStorage.removeItem('pw'); },
@@ -291,20 +298,52 @@ async function loadThreads(more = false) {
   const box = $('#threads');
   if (!more) { state.cursor = null; state.threads = []; box.innerHTML = '<div class="empty">Loading…</div>'; }
   try {
-    const q = new URLSearchParams({ filter: state.filter });
-    if (more && state.cursor) q.set('cursor', state.cursor);
-    const r = await api('/api/threads?' + q);
-    state.threads.push(...(r.data || []));
-    state.cursor = r.has_more ? r.next_starting_after : null;
-    renderThreads();
+    // Fetch several pages at once so the per-client counts cover the whole inbox, not just the first 30.
+    const filter = state.filter, run = (state.loadRun = (state.loadRun || 0) + 1);
+    for (let page = 0; page < 10; page++) {
+      const q = new URLSearchParams({ filter });
+      if ((more || page > 0) && state.cursor) q.set('cursor', state.cursor);
+      const r = await api('/api/threads?' + q);
+      if (state.loadRun !== run) return; // a newer load (tab change or refresh) took over
+      state.threads.push(...(r.data || []));
+      state.cursor = r.has_more ? r.next_starting_after : null;
+      renderThreads();
+      if (!state.cursor) break;
+    }
   } catch (e) {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
+// Client of a thread; 'other' when its campaign has no client (or isn't known yet).
+const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
+function renderClients() {
+  const counts = new Map();
+  for (const t of state.threads) { const c = threadClient(t); counts.set(c, (counts.get(c) || 0) + 1); }
+  const names = [...counts.keys()].filter((c) => c !== 'other').sort();
+  if (counts.has('other')) names.push('other');
+  if (state.client && !counts.has(state.client)) names.unshift(state.client);
+  const chip = (c, label, n) => `<button data-c="${esc(c)}" class="${state.client === c ? 'on' : ''}">${esc(label)}<span class="n">${n}</span></button>`;
+  $('#clients').innerHTML = names.length
+    ? chip('', 'All clients', state.threads.length) + names.map((c) => chip(c, c === 'other' ? 'Other' : c, counts.get(c) || 0)).join('')
+    : '';
+}
+$('#clients').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  state.client = b.dataset.c;
+  localStorage.setItem('client', state.client);
+  renderThreads();
+});
 function renderThreads() {
   const box = $('#threads');
-  if (!state.threads.length) { box.innerHTML = '<div class="empty">Nothing here 🎉</div>'; return; }
-  box.innerHTML = state.threads.map((t, i) => {
+  renderClients();
+  const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => !state.client || threadClient(t) === state.client);
+  if (!shown.length) {
+    box.innerHTML = `<div class="empty">${state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
+      + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
+    return;
+  }
+  box.innerHTML = shown.map(([t, i]) => {
     const lm = t.latest_message || {};
     const who = lm.type === 'received' ? nameOf(lm.from_address_json, t.lead) : (t.lead || lm.to_address_email_list);
     return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">

@@ -37,13 +37,25 @@ async function checkAuth(request, env, ip) {
   return 'bad';
 }
 
-async function plusvibe(env, method, apiPath, { query = {}, body } = {}) {
+// PLUSVIBE_WORKSPACE_ID holds one or more workspaces, separated by commas or new lines.
+// Each is "workspace_id", or "workspace_id:api_key" when that workspace needs its own key
+// (otherwise PLUSVIBE_API_KEY is used).
+function workspaces(env) {
+  return String(env.PLUSVIBE_WORKSPACE_ID || '').split(/[\s,]+/).filter(Boolean).map((entry) => {
+    const i = entry.indexOf(':');
+    return i < 0 ? { id: entry, key: env.PLUSVIBE_API_KEY } : { id: entry.slice(0, i), key: entry.slice(i + 1) || env.PLUSVIBE_API_KEY };
+  });
+}
+// The workspace a request is about (?ws=...), else the first one.
+const pickWs = (env, id) => { const all = workspaces(env); return all.find((w) => w.id === id) || all[0]; };
+
+async function plusvibe(ws, env, method, apiPath, { query = {}, body } = {}) {
   const url = new URL((env.PLUSVIBE_API_BASE || DEFAULT_API_BASE) + apiPath);
-  url.searchParams.set('workspace_id', env.PLUSVIBE_WORKSPACE_ID);
+  url.searchParams.set('workspace_id', ws.id);
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   const res = await fetch(url, {
     method,
-    headers: { 'x-api-key': env.PLUSVIBE_API_KEY, 'Content-Type': 'application/json' },
+    headers: { 'x-api-key': ws.key, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -142,7 +154,9 @@ async function handleReplies(request, method, p, store) {
 }
 
 export function missingConfig(env) {
-  return ['PLUSVIBE_API_KEY', 'PLUSVIBE_WORKSPACE_ID', 'APP_PASSWORD'].filter((k) => !env[k]);
+  const missing = ['PLUSVIBE_WORKSPACE_ID', 'APP_PASSWORD'].filter((k) => !env[k]);
+  if (!env.PLUSVIBE_API_KEY && workspaces(env).some((w) => !w.key)) missing.unshift('PLUSVIBE_API_KEY');
+  return missing;
 }
 
 export async function handleApi(request, env, ip, store) {
@@ -157,14 +171,40 @@ export async function handleApi(request, env, ip, store) {
     const url = new URL(request.url);
     const p = url.pathname;
     const method = request.method;
+    const ws = pickWs(env, url.searchParams.get('ws'));
 
-    // GET /api/threads?filter=received|all|unread&cursor=...
+    // GET /api/threads?filter=received|all|unread&cursor=...&since=<ms>
+    // Every workspace is fetched and merged into one list, newest first. Each thread gets
+    // `_ws` (its workspace). The cursor is JSON { [workspace]: starting_after } for the
+    // workspaces that have more; one stops paging once its page reaches threads older than `since`.
     if (method === 'GET' && p === '/api/threads') {
       const filter = url.searchParams.get('filter') || 'received';
-      const query = { limit: 30, starting_after: url.searchParams.get('cursor') };
-      if (filter === 'received') query.latest_message_type = 'received';
-      if (filter === 'unread') query.is_unread = 'true';
-      return plusvibe(env, 'GET', '/unibox/threads', { query });
+      const since = Number(url.searchParams.get('since')) || 0;
+      let cursors = null;
+      try { cursors = JSON.parse(url.searchParams.get('cursor') || 'null'); } catch {}
+      const todo = workspaces(env).filter((w) => !cursors || cursors[w.id]);
+      const pages = await Promise.all(todo.map(async (w) => {
+        const query = { limit: 30, starting_after: cursors ? cursors[w.id] : '' };
+        if (filter === 'received') query.latest_message_type = 'received';
+        if (filter === 'unread') query.is_unread = 'true';
+        const res = await plusvibe(w, env, 'GET', '/unibox/threads', { query });
+        return { w, res, d: res.ok ? await res.json() : null };
+      }));
+      const failed = pages.find((x) => !x.res.ok);
+      if (failed && pages.every((x) => !x.res.ok)) return failed.res;
+      const ts = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
+      const data = [], next = {};
+      for (const { w, d } of pages) {
+        if (!d) continue;
+        const list = Array.isArray(d) ? d : d.data || [];
+        for (const t of list) data.push({ ...t, _ws: w.id });
+        const old = since && list.some((t) => ts(t) && ts(t) < since);
+        if (d.has_more && d.next_starting_after && !old) next[w.id] = d.next_starting_after;
+      }
+      data.sort((a, b) => ts(b) - ts(a));
+      const has_more = Object.keys(next).length > 0;
+      return json(200, { data, has_more, next_starting_after: has_more ? JSON.stringify(next) : null,
+        ...(failed ? { warning: 'One workspace could not be loaded: ' + ((await failed.res.json()).message || failed.res.status) } : {}) });
     }
 
     if (/^\/api\/(replies|templates|calendly)(\/|$)/.test(p)) {
@@ -175,7 +215,7 @@ export async function handleApi(request, env, ip, store) {
     // GET /api/thread/:id -> all messages in the conversation
     let m = p.match(/^\/api\/thread\/([\w-]+)$/);
     if (method === 'GET' && m) {
-      return plusvibe(env, 'GET', '/unibox/emails', { query: { thread_id: m[1], email_type: 'all' } });
+      return plusvibe(ws, env, 'GET', '/unibox/emails', { query: { thread_id: m[1], email_type: 'all' } });
     }
 
     // GET /api/campaign-emails?lead=... -> the campaign (sequence) emails we sent this lead.
@@ -183,27 +223,29 @@ export async function handleApi(request, env, ip, store) {
     if (method === 'GET' && p === '/api/campaign-emails') {
       const lead = url.searchParams.get('lead');
       if (!lead) return json(400, { message: 'Missing lead' });
-      return plusvibe(env, 'GET', '/unibox/campaign-emails', { query: { lead } });
+      return plusvibe(ws, env, 'GET', '/unibox/campaign-emails', { query: { lead } });
     }
 
-    // GET /api/campaigns -> [{ id, name, parent_id }] for every campaign (incl. subsequences)
+    // GET /api/campaigns -> [{ id, name, parent_id, ws }] for every campaign (incl. subsequences) in every workspace
     if (method === 'GET' && p === '/api/campaigns') {
       const out = [];
-      let cursor = '';
-      for (let page = 0; page < 20; page++) {
-        if (page > 0) await new Promise((r) => setTimeout(r, 300)); // stay under PlusVibe's rate limit
-        const res = await plusvibe(env, 'GET', '/campaign/list-all', { query: { limit: 100, starting_after: cursor } });
-        if (!res.ok) return res;
-        const d = await res.json();
-        // PlusVibe answers the first page (no cursor) with a bare array, and later pages
-        // with { data, has_more, next_starting_after }, so accept both.
-        const list = Array.isArray(d) ? d : d.data || [];
-        for (const c of list) out.push({ id: c.id, name: c.camp_name || '', parent_id: c.parent_camp_id || '' });
-        const next = Array.isArray(d)
-          ? (list.length >= 100 ? list[list.length - 1].id : '')
-          : (d.has_more ? d.next_starting_after : '');
-        if (!next) break;
-        cursor = next;
+      for (const w of workspaces(env)) {
+        let cursor = '';
+        for (let page = 0; page < 20; page++) {
+          if (out.length || page > 0) await new Promise((r) => setTimeout(r, 300)); // stay under PlusVibe's rate limit
+          const res = await plusvibe(w, env, 'GET', '/campaign/list-all', { query: { limit: 100, starting_after: cursor } });
+          if (!res.ok) return res;
+          const d = await res.json();
+          // PlusVibe answers the first page (no cursor) with a bare array, and later pages
+          // with { data, has_more, next_starting_after }, so accept both.
+          const list = Array.isArray(d) ? d : d.data || [];
+          for (const c of list) out.push({ id: c.id, name: c.camp_name || '', parent_id: c.parent_camp_id || '', ws: w.id });
+          const next = Array.isArray(d)
+            ? (list.length >= 100 ? list[list.length - 1].id : '')
+            : (d.has_more ? d.next_starting_after : '');
+          if (!next) break;
+          cursor = next;
+        }
       }
       return json(200, { data: out });
     }
@@ -211,7 +253,7 @@ export async function handleApi(request, env, ip, store) {
     // POST /api/thread/:id/read
     m = p.match(/^\/api\/thread\/([\w-]+)\/read$/);
     if (method === 'POST' && m) {
-      return plusvibe(env, 'POST', `/unibox/threads/${m[1]}/mark-as-read`, { body: { workspace_id: env.PLUSVIBE_WORKSPACE_ID } });
+      return plusvibe(ws, env, 'POST', `/unibox/threads/${m[1]}/mark-as-read`, { body: { workspace_id: ws.id } });
     }
 
     // POST /api/reply { reply_to_id, subject, from, to, body(html), cc? }
@@ -223,7 +265,7 @@ export async function handleApi(request, env, ip, store) {
       }
       const body = { reply_to_id: b.reply_to_id, subject: b.subject, from: b.from, to: b.to, body: b.body };
       if (b.cc) body.cc = b.cc;
-      return plusvibe(env, 'POST', '/unibox/emails/reply', { body });
+      return plusvibe(ws, env, 'POST', '/unibox/emails/reply', { body });
     }
 
     return json(404, { message: 'Not found' });

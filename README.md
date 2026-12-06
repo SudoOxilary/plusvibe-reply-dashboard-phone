@@ -6,6 +6,9 @@ A very simple phone web app for replying to your PlusVibe Unibox. Replies go out
 - A PlusVibe **Business** plan (that's where you get an API key)
 - Your API key and workspace ID: PlusVibe → Settings → API
 
+### More than one workspace
+Put all the workspace IDs in `PLUSVIBE_WORKSPACE_ID`, separated by commas: `id1,id2,id3`. The app loads every workspace into one inbox, and replies are sent from the workspace the conversation is in. If a workspace needs its own API key, write it as `id2:its_api_key`. Workspaces without their own key use `PLUSVIBE_API_KEY`.
+
 ## Host it on Cloudflare (free, recommended)
 One-time setup, about 5 minutes:
 ```bash

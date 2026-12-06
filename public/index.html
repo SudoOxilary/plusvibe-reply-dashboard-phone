@@ -328,7 +328,7 @@ async function loadThreads(more = false) {
     for (let page = 0; page < 5; page++) {
       if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
       if (state.loadRun !== run) return;
-      const q = new URLSearchParams({ filter });
+      const q = new URLSearchParams({ filter, since: cutoff });
       if ((more || page > 0) && state.cursor) q.set('cursor', state.cursor);
       const r = await api('/api/threads?' + q);
       if (state.loadRun !== run) return; // a newer load (tab change or refresh) took over
@@ -336,8 +336,13 @@ async function loadThreads(more = false) {
       const recent = data.filter((t) => { const ts = Date.parse((t.latest_message || {}).timestamp); return isNaN(ts) || ts >= cutoff; });
       if (stale) { state.threads = []; stale = false; }
       state.threads.push(...recent);
+      // Pages mix several workspaces, so keep the whole list newest first.
+      const lt = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
+      state.threads.sort((a, b) => lt(b) - lt(a));
       if (!more) localStorage.setItem('threads:' + filter, JSON.stringify(state.threads));
-      state.cursor = r.has_more && recent.length === data.length ? r.next_starting_after : null;
+      // The server stops paging each workspace once it reaches threads older than the cutoff.
+      state.cursor = r.has_more ? r.next_starting_after : null;
+      if (r.warning && page === 0 && !more) toast(r.warning);
       renderThreads();
       if (!state.cursor) break;
     }
@@ -424,6 +429,8 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 $('#refreshBtn').onclick = () => loadThreads();
 
 // ---------- conversation ----------
+// Which PlusVibe workspace a thread is in, for the server (it uses the first one when unknown).
+const wsQ = (t, sep = '?') => (t && t._ws ? sep + 'ws=' + encodeURIComponent(t._ws) : '');
 async function openThread(t) {
   state.current = t; state.emails = [];
   const lm = t.latest_message || {};
@@ -437,8 +444,8 @@ async function openThread(t) {
   try {
     // The thread only holds Unibox messages; the original outreach comes from the campaign emails.
     const [r, ce] = await Promise.all([
-      api('/api/thread/' + encodeURIComponent(t.thread_id)),
-      t.lead ? api('/api/campaign-emails?lead=' + encodeURIComponent(t.lead)).catch(() => ({ data: [] })) : { data: [] },
+      api('/api/thread/' + encodeURIComponent(t.thread_id) + wsQ(t)),
+      t.lead ? api('/api/campaign-emails?lead=' + encodeURIComponent(t.lead) + wsQ(t, '&')).catch(() => ({ data: [] })) : { data: [] },
     ]);
     const camp = (ce.data || []).filter((e) => e.sent_on).map((e) => ({
       _camp: true, id: e.id, campaign_id: e.campaign_id, step: e.current_step, subject: e.subject,
@@ -449,7 +456,7 @@ async function openThread(t) {
     state.emails = [...camp, ...(r.data || [])].sort((a, b) => new Date(a.timestamp_created) - new Date(b.timestamp_created));
     renderMsgs();
     if (t.is_unread) {
-      api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read', { method: 'POST' }).catch(() => {});
+      api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read' + wsQ(t), { method: 'POST' }).catch(() => {});
       t.is_unread = false;
     }
   } catch (e) {
@@ -553,7 +560,7 @@ $('#sendBtn').onclick = async () => {
   const btn = $('#sendBtn');
   btn.disabled = true; btn.textContent = 'Sending…';
   try {
-    await api('/api/reply', { method: 'POST', body: JSON.stringify({ reply_to_id: replyToId, subject, from, to, body: toHtml(text) }) });
+    await api('/api/reply' + wsQ(t), { method: 'POST', body: JSON.stringify({ reply_to_id: replyToId, subject, from, to, body: toHtml(text) }) });
     localStorage.removeItem('draft:' + t.thread_id);
     $('#reply').value = ''; renderPreview();
     toast('Sent ✓');

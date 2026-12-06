@@ -158,6 +158,7 @@
   <div class="field">
     <label for="tplClient">Client</label>
     <select id="tplClient"></select>
+    <div class="hint" id="clientsHint"></div>
     <div class="hint" style="margin-top:6px">The client is the [tag] in the campaign name, e.g. [scalingcontractors]. "All clients" templates show in every conversation.
       In a template, {first_name} becomes the lead's first name and {calendly} your Calendly link.</div>
   </div>
@@ -265,15 +266,22 @@ const nameOf = (json, fallback) => (json && json[0] && json[0].name) || fallback
 
 // ---------- campaigns & clients ----------
 // Campaign names are cached on the phone so the inbox can show them right away.
+// The list is only refetched when it is over 12h old, or once per visit when a thread has a campaign we don't know.
 try { for (const c of JSON.parse(localStorage.getItem('campaigns') || '[]')) state.campaigns.set(c.id, c); } catch {}
-async function loadCampaigns() {
+const CAMPAIGNS_TTL = 12 * 3600 * 1000;
+async function loadCampaigns(force = false) {
+  const age = Date.now() - (+localStorage.getItem('campaignsAt') || 0);
+  if (!force && state.campaigns.size && age < CAMPAIGNS_TTL) return;
   try {
     const r = await api('/api/campaigns');
     state.campaigns = new Map((r.data || []).map((c) => [c.id, c]));
     localStorage.setItem('campaigns', JSON.stringify(r.data || []));
+    localStorage.setItem('campaignsAt', String(Date.now()));
+    state.campaignsErr = '';
     if ($('#list').classList.contains('on')) renderThreads();
     if (state.current) renderThreadSub();
-  } catch {}
+  } catch (e) { state.campaignsErr = e.message; }
+  if ($('#settings').classList.contains('on')) renderTplSettings();
 }
 const campaignName = (id) => (state.campaigns.get(id) || {}).name || '';
 // The client is the [tag] in the campaign name, e.g. "[scalingcontractors] Roofers US" -> "scalingcontractors".
@@ -294,21 +302,33 @@ function allClients() {
 }
 
 // ---------- inbox ----------
+const WINDOW_DAYS = 7;
 async function loadThreads(more = false) {
   const box = $('#threads');
   if (!more) { state.cursor = null; state.threads = []; box.innerHTML = '<div class="empty">Loading…</div>'; }
   try {
-    // Fetch several pages at once so the per-client counts cover the whole inbox, not just the first 30.
+    // Only the last 7 days are loaded, to stay well under PlusVibe's rate limit.
+    // Threads come newest first, so paging stops at the first one older than that.
     const filter = state.filter, run = (state.loadRun = (state.loadRun || 0) + 1);
-    for (let page = 0; page < 10; page++) {
+    const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
+    for (let page = 0; page < 5; page++) {
+      if (page > 0) await new Promise((r) => setTimeout(r, 600)); // pace the requests
+      if (state.loadRun !== run) return;
       const q = new URLSearchParams({ filter });
       if ((more || page > 0) && state.cursor) q.set('cursor', state.cursor);
       const r = await api('/api/threads?' + q);
       if (state.loadRun !== run) return; // a newer load (tab change or refresh) took over
-      state.threads.push(...(r.data || []));
-      state.cursor = r.has_more ? r.next_starting_after : null;
+      const data = r.data || [];
+      const recent = data.filter((t) => { const ts = Date.parse((t.latest_message || {}).timestamp); return isNaN(ts) || ts >= cutoff; });
+      state.threads.push(...recent);
+      state.cursor = r.has_more && recent.length === data.length ? r.next_starting_after : null;
       renderThreads();
       if (!state.cursor) break;
+    }
+    // A thread from a campaign we don't know yet means the cached campaign list is stale.
+    if (!state.campaignsRechecked && state.threads.some((t) => t.campaign_id && !state.campaigns.has(t.campaign_id))) {
+      state.campaignsRechecked = true;
+      loadCampaigns(true);
     }
   } catch (e) {
     box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
@@ -543,6 +563,8 @@ function renderTplSettings(cur = $('#tplClient').value) {
   if (cur && !clients.includes(cur)) clients.push(cur);
   sel.innerHTML = '<option value="">All clients</option>' + clients.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   sel.value = cur;
+  $('#clientsHint').textContent = clients.length ? ''
+    : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr : 'Loading clients…';
   const list = templates().filter((t) => normClient(t.client) === sel.value);
   $('#tplList').innerHTML = list.length ? list.map((t) => `<div class="tpl" data-id="${esc(t.id)}">
       <div class="top"><span class="name">${esc(t.name || 'Untitled')}</span>
@@ -585,7 +607,8 @@ function openSettings(client = '') {
   $('#calUrl').value = store.calUrl; $('#calText').value = store.calText;
   closeTplForm();
   renderTplSettings(client);
-  show('settings'); history.pushState({ v: 'settings' }, '');
+  show('settings');
+  if (!state.campaigns.size) loadCampaigns(true); history.pushState({ v: 'settings' }, '');
 }
 $('#settingsBtn').onclick = () => openSettings('');
 $('#calUrl').oninput = (e) => localStorage.setItem('calUrl', e.target.value.trim());
@@ -599,16 +622,15 @@ async function login() {
   $('#loginErr').textContent = '';
   try {
     show('list');
-    await api('/api/threads?filter=received').then((r) => {
-      state.threads = r.data || []; state.cursor = r.has_more ? r.next_starting_after : null; renderThreads();
-    });
-    loadCampaigns();
+    await api('/api/threads?filter=received'); // checks the password
+    await loadCampaigns();
+    loadThreads();
   } catch (e) { show('login'); $('#loginErr').textContent = e.message; }
 }
 $('#loginBtn').onclick = login;
 $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
-if (store.pw) { show('list'); loadThreads(); loadCampaigns(); } else show('login');
+if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads()); } else show('login');
 </script>
 </body>
 </html>

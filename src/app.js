@@ -48,7 +48,11 @@ async function plusvibe(env, method, apiPath, { query = {}, body } = {}) {
   });
   const text = await res.text();
   let data;
-  try { data = JSON.parse(text); } catch { data = { message: text }; }
+  try { data = JSON.parse(text); } catch { data = { message: text.slice(0, 300) }; }
+  // Cloudflare's "error code: 1015" page (or a plain 429) means PlusVibe is rate limiting us.
+  if (res.status === 429 || /error code:?\s*1015/i.test(text)) {
+    return json(429, { message: 'PlusVibe rate limit hit. Wait a minute, then refresh.' });
+  }
   return json(res.status, data);
 }
 
@@ -97,6 +101,7 @@ export async function handleApi(request, env, ip) {
       const out = [];
       let cursor = '';
       for (let page = 0; page < 20; page++) {
+        if (page > 0) await new Promise((r) => setTimeout(r, 300)); // stay under PlusVibe's rate limit
         const res = await plusvibe(env, 'GET', '/campaign/list-all', { query: { limit: 100, starting_after: cursor } });
         if (!res.ok) return res;
         const d = await res.json();

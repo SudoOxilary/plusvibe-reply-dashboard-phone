@@ -309,14 +309,14 @@ async function loadThreads(more = false) {
   let stale = false;
   if (!more) {
     state.cursor = null; state.threads = [];
-    try { state.threads = JSON.parse(localStorage.getItem('threads:' + state.filter) || '[]'); } catch {}
+    try { state.threads = JSON.parse(localStorage.getItem('threads:all') || '[]'); } catch {}
     stale = state.threads.length > 0;
     if (stale) renderThreads(); else box.innerHTML = '<div class="empty">Loading…</div>';
   }
   try {
     // Only the last 7 days are loaded, to stay well under PlusVibe's rate limit.
     // Threads come newest first, so paging stops at the first one older than that.
-    const filter = state.filter, run = (state.loadRun = (state.loadRun || 0) + 1);
+    const filter = 'all', run = (state.loadRun = (state.loadRun || 0) + 1);
     const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
     for (let page = 0; page < 5; page++) {
       if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
@@ -345,15 +345,17 @@ async function loadThreads(more = false) {
 }
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
 const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
+const inTab = (t) => state.filter === 'unread' ? t.is_unread : state.filter === 'received' ? (t.latest_message || {}).type === 'received' : true;
 function renderClients() {
   const counts = new Map();
-  for (const t of state.threads) { const c = threadClient(t); counts.set(c, (counts.get(c) || 0) + 1); }
+  const tabThreads = state.threads.filter(inTab);
+  for (const t of tabThreads) { const c = threadClient(t); counts.set(c, (counts.get(c) || 0) + 1); }
   const names = [...counts.keys()].filter((c) => c !== 'other').sort();
   if (counts.has('other')) names.push('other');
   if (state.client && !counts.has(state.client)) names.unshift(state.client);
   const chip = (c, label, n) => `<button data-c="${esc(c)}" class="${state.client === c ? 'on' : ''}">${esc(label)}<span class="n">${n}</span></button>`;
   $('#clients').innerHTML = names.length
-    ? chip('', 'All clients', state.threads.length) + names.map((c) => chip(c, c === 'other' ? 'Other' : c, counts.get(c) || 0)).join('')
+    ? chip('', 'All clients', tabThreads.length) + names.map((c) => chip(c, c === 'other' ? 'Other' : c, counts.get(c) || 0)).join('')
     : '';
 }
 $('#clients').addEventListener('click', (ev) => {
@@ -366,7 +368,8 @@ $('#clients').addEventListener('click', (ev) => {
 function renderThreads() {
   const box = $('#threads');
   renderClients();
-  const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => !state.client || threadClient(t) === state.client);
+  // One fetch ("all") serves every tab; the tabs just filter it here.
+  const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => inTab(t) && (!state.client || threadClient(t) === state.client));
   if (!shown.length) {
     box.innerHTML = `<div class="empty">${state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
       + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
@@ -391,7 +394,7 @@ $('#threads').addEventListener('click', (ev) => {
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
   state.filter = b.dataset.f;
-  loadThreads();
+  renderThreads(); // no API call: tabs filter the already-loaded threads
 }));
 $('#refreshBtn').onclick = () => loadThreads();
 

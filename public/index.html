@@ -277,7 +277,7 @@ async function loadCampaigns(force = false) {
     state.campaigns = new Map((r.data || []).map((c) => [c.id, c]));
     localStorage.setItem('campaigns', JSON.stringify(r.data || []));
     localStorage.setItem('campaignsAt', String(Date.now()));
-    state.campaignsErr = '';
+    state.campaignsErr = ''; state.campaignsLoaded = true;
     if ($('#list').classList.contains('on')) renderThreads();
     if (state.current) renderThreadSub();
   } catch (e) { state.campaignsErr = e.message; }
@@ -576,7 +576,8 @@ function renderTplSettings(cur = $('#tplClient').value) {
   sel.innerHTML = '<option value="">All clients</option>' + clients.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   sel.value = cur;
   $('#clientsHint').textContent = clients.length ? ''
-    : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr : 'Loading clients…';
+    : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr
+    : state.campaignsLoaded ? 'No clients found. Put a [tag] in your campaign names.' : 'Loading clients…';
   const list = templates().filter((t) => normClient(t.client) === sel.value);
   $('#tplList').innerHTML = list.length ? list.map((t) => `<div class="tpl" data-id="${esc(t.id)}">
       <div class="top"><span class="name">${esc(t.name || 'Untitled')}</span>

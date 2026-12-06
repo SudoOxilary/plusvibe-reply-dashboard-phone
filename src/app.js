@@ -105,9 +105,15 @@ export async function handleApi(request, env, ip) {
         const res = await plusvibe(env, 'GET', '/campaign/list-all', { query: { limit: 100, starting_after: cursor } });
         if (!res.ok) return res;
         const d = await res.json();
-        for (const c of d.data || []) out.push({ id: c.id, name: c.camp_name || '', parent_id: c.parent_camp_id || '' });
-        if (!d.has_more || !d.next_starting_after) break;
-        cursor = d.next_starting_after;
+        // PlusVibe answers the first page (no cursor) with a bare array, and later pages
+        // with { data, has_more, next_starting_after }, so accept both.
+        const list = Array.isArray(d) ? d : d.data || [];
+        for (const c of list) out.push({ id: c.id, name: c.camp_name || '', parent_id: c.parent_camp_id || '' });
+        const next = Array.isArray(d)
+          ? (list.length >= 100 ? list[list.length - 1].id : '')
+          : (d.has_more ? d.next_starting_after : '');
+        if (!next) break;
+        cursor = next;
       }
       return json(200, { data: out });
     }

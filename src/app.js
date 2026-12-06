@@ -84,6 +84,29 @@ export async function handleApi(request, env, ip) {
       return plusvibe(env, 'GET', '/unibox/emails', { query: { thread_id: m[1], email_type: 'all' } });
     }
 
+    // GET /api/campaign-emails?lead=... -> the campaign (sequence) emails we sent this lead.
+    // These are not part of the Unibox thread, so they need their own call.
+    if (method === 'GET' && p === '/api/campaign-emails') {
+      const lead = url.searchParams.get('lead');
+      if (!lead) return json(400, { message: 'Missing lead' });
+      return plusvibe(env, 'GET', '/unibox/campaign-emails', { query: { lead } });
+    }
+
+    // GET /api/campaigns -> [{ id, name, parent_id }] for every campaign (incl. subsequences)
+    if (method === 'GET' && p === '/api/campaigns') {
+      const out = [];
+      let cursor = '';
+      for (let page = 0; page < 20; page++) {
+        const res = await plusvibe(env, 'GET', '/campaign/list-all', { query: { limit: 100, starting_after: cursor } });
+        if (!res.ok) return res;
+        const d = await res.json();
+        for (const c of d.data || []) out.push({ id: c.id, name: c.camp_name || '', parent_id: c.parent_camp_id || '' });
+        if (!d.has_more || !d.next_starting_after) break;
+        cursor = d.next_starting_after;
+      }
+      return json(200, { data: out });
+    }
+
     // POST /api/thread/:id/read
     m = p.match(/^\/api\/thread\/([\w-]+)\/read$/);
     if (method === 'POST' && m) {

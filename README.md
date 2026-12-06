@@ -34,6 +34,8 @@ node server.js          # open http://localhost:3000
 - Tap a conversation, type your reply, and tap **Send**.
 - Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
 - **+ Calendly**: set your link once in Settings (and optional link text). After that it's one tap.
+- Each conversation shows its campaign name and the campaign emails you sent the lead (dashed bubbles, with the step number), so you can see what they're replying to.
+- **Templates**: save replies per client in Settings. The client is the `[tag]` in the campaign name, e.g. `[scalingcontractors] Roofers US` belongs to `scalingcontractors`. In a conversation, **Templates** shows that client's templates plus any saved for "All clients". `{first_name}` and `{calendly}` are filled in when you insert one. Templates are saved on the phone.
 - Unsent drafts are saved on the phone.
 
 ## Security

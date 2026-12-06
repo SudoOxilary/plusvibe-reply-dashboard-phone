@@ -62,6 +62,26 @@
   .toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--fg); color:var(--bg);
     padding:10px 16px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
   .toast.on { opacity:1; }
+  .titles { flex:1; min-width:0; }
+  .titles h1 { flex:none; }
+  .sub { font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sub:empty { display:none; }
+  .row .camp { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .msg.camp { border:1px dashed var(--muted); }
+  .msg .msubj { font-weight:600; margin-bottom:4px; white-space:normal; }
+  .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:flex-end; z-index:10; }
+  .sheet-bg.on { display:flex; }
+  .sheet { background:var(--bg); width:100%; max-height:70vh; overflow-y:auto; border-radius:16px 16px 0 0;
+    padding:8px 0 max(12px, env(safe-area-inset-bottom)); }
+  .sheet h3 { margin:8px 14px; font-size:16px; }
+  .sheet .row .prev { white-space:pre-wrap; }
+  .tpl { padding:10px 14px; border-bottom:1px solid var(--line); }
+  .tpl .top { display:flex; gap:8px; align-items:center; }
+  .tpl .name { flex:1; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tpl .body { color:var(--muted); font-size:14px; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .field select, .field textarea { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
+  .field textarea { min-height:140px; resize:vertical; }
+  .section { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:18px 14px 0; }
 </style>
 </head>
 <body>
@@ -95,7 +115,7 @@
 <section id="thread" class="screen">
   <header>
     <button class="icon-btn" id="backBtn">‹ Back</button>
-    <h1 id="threadTitle"></h1>
+    <div class="titles"><h1 id="threadTitle"></h1><div class="sub" id="threadSub"></div></div>
   </header>
   <div class="scroll"><div class="msgs" id="msgs"></div></div>
   <div class="composer">
@@ -103,6 +123,7 @@
     <div class="preview" id="preview"></div>
     <div class="bar">
       <button class="chip" id="calBtn">+ Calendly</button>
+      <button class="chip" id="tplBtn">Templates</button>
       <span class="grow"></span>
       <button class="send" id="sendBtn">Send</button>
     </div>
@@ -115,6 +136,7 @@
     <button class="icon-btn" id="settingsBack">‹ Back</button>
     <h1>Settings</h1>
   </header>
+  <div class="scroll">
   <div class="field">
     <label for="calUrl">Your Calendly link</label>
     <input id="calUrl" type="url" placeholder="https://calendly.com/you/30min" autocapitalize="off">
@@ -124,16 +146,42 @@
     <input id="calText" type="text" placeholder="e.g. Grab a time here">
     <div class="hint" style="margin-top:6px">If set, the link shows as this text. If empty, the plain URL is shown (still clickable).</div>
   </div>
+
+  <div class="section">Reply templates</div>
   <div class="field">
+    <label for="tplClient">Client</label>
+    <select id="tplClient"></select>
+    <div class="hint" style="margin-top:6px">The client is the [tag] in the campaign name, e.g. [scalingcontractors]. "All clients" templates show in every conversation.
+      In a template, {first_name} becomes the lead's first name and {calendly} your Calendly link.</div>
+  </div>
+  <div id="tplList"></div>
+  <div class="field" id="tplForm" hidden>
+    <label for="tplName">Template name</label>
+    <input id="tplName" type="text" placeholder="e.g. Ask for a call time">
+    <label for="tplBody" style="margin-top:10px">Message</label>
+    <textarea id="tplBody" placeholder="Hi {first_name},&#10;&#10;Are you free tomorrow at 2pm ET? Or grab a time here: {calendly}"></textarea>
+    <div class="bar">
+      <button class="chip" id="tplCancel">Cancel</button>
+      <span class="grow"></span>
+      <button class="send" id="tplSave">Save</button>
+    </div>
+  </div>
+  <div class="field"><button class="chip" id="tplNew">+ New template</button></div>
+
+  <div class="field" style="margin-top:12px">
     <button class="chip" id="logoutBtn">Log out</button>
   </div>
+  </div>
 </section>
+
+<!-- Template picker -->
+<div class="sheet-bg" id="tplSheet"><div class="sheet" id="tplSheetBody"></div></div>
 
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = (s) => document.querySelector(s);
-const state = { filter: 'received', cursor: null, threads: [], current: null, emails: [] };
+const state = { filter: 'received', cursor: null, threads: [], current: null, emails: [], campaigns: new Map() };
 const store = {
   get pw() { return localStorage.getItem('pw') || ''; },
   set pw(v) { v ? localStorage.setItem('pw', v) : localStorage.removeItem('pw'); },
@@ -208,6 +256,34 @@ function when(iso) {
 }
 const nameOf = (json, fallback) => (json && json[0] && json[0].name) || fallback || '';
 
+// ---------- campaigns & clients ----------
+// Campaign names are cached on the phone so the inbox can show them right away.
+try { for (const c of JSON.parse(localStorage.getItem('campaigns') || '[]')) state.campaigns.set(c.id, c); } catch {}
+async function loadCampaigns() {
+  try {
+    const r = await api('/api/campaigns');
+    state.campaigns = new Map((r.data || []).map((c) => [c.id, c]));
+    localStorage.setItem('campaigns', JSON.stringify(r.data || []));
+    if ($('#list').classList.contains('on')) renderThreads();
+    if (state.current) renderThreadSub();
+  } catch {}
+}
+const campaignName = (id) => (state.campaigns.get(id) || {}).name || '';
+// The client is the [tag] in the campaign name, e.g. "[scalingcontractors] Roofers US" -> "scalingcontractors".
+// Subsequences fall back to their parent campaign's tag.
+function clientOf(id) {
+  const c = state.campaigns.get(id);
+  if (!c) return '';
+  const tag = (n) => { const m = (n || '').match(/\[([^\]]+)\]/); return m ? m[1].trim().toLowerCase() : ''; };
+  return tag(c.name) || (c.parent_id && tag(campaignName(c.parent_id))) || c.name.trim().toLowerCase();
+}
+function allClients() {
+  const set = new Set();
+  for (const id of state.campaigns.keys()) { const c = clientOf(id); if (c) set.add(c); }
+  for (const t of templates()) if (t.client) set.add(t.client);
+  return [...set].sort();
+}
+
 // ---------- inbox ----------
 async function loadThreads(more = false) {
   const box = $('#threads');
@@ -231,6 +307,7 @@ function renderThreads() {
     const who = lm.type === 'received' ? nameOf(lm.from_address_json, t.lead) : (t.lead || lm.to_address_email_list);
     return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">
       <div class="top"><span class="who">${esc(who || '(unknown)')}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
+      ${t.campaign_id && campaignName(t.campaign_id) ? `<div class="camp">${esc(campaignName(t.campaign_id))}</div>` : ''}
       <div class="subj">${esc(lm.subject)}</div>
       <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(lm.preview)}</div>
     </button>`;
@@ -253,14 +330,25 @@ async function openThread(t) {
   state.current = t; state.emails = [];
   const lm = t.latest_message || {};
   $('#threadTitle').textContent = t.lead || lm.from_address_email || 'Conversation';
+  renderThreadSub();
   $('#msgs').innerHTML = '<div class="empty">Loading…</div>';
   $('#reply').value = localStorage.getItem('draft:' + t.thread_id) || '';
   renderPreview();
   show('thread');
   history.pushState({ v: 'thread' }, '');
   try {
-    const r = await api('/api/thread/' + encodeURIComponent(t.thread_id));
-    state.emails = (r.data || []).sort((a, b) => new Date(a.timestamp_created) - new Date(b.timestamp_created));
+    // The thread only holds Unibox messages; the original outreach comes from the campaign emails.
+    const [r, ce] = await Promise.all([
+      api('/api/thread/' + encodeURIComponent(t.thread_id)),
+      t.lead ? api('/api/campaign-emails?lead=' + encodeURIComponent(t.lead)).catch(() => ({ data: [] })) : { data: [] },
+    ]);
+    const camp = (ce.data || []).filter((e) => e.sent_on).map((e) => ({
+      _camp: true, id: e.id, campaign_id: e.campaign_id, step: e.current_step, subject: e.subject,
+      from_address_email: e.eaccount, timestamp_created: e.sent_on,
+      body: e.is_text ? { text: e.body } : { html: e.body },
+    }));
+    if (state.current !== t) return;
+    state.emails = [...camp, ...(r.data || [])].sort((a, b) => new Date(a.timestamp_created) - new Date(b.timestamp_created));
     renderMsgs();
     if (t.is_unread) {
       api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read', { method: 'POST' }).catch(() => {});
@@ -270,7 +358,12 @@ async function openThread(t) {
     $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
+function renderThreadSub() {
+  const t = state.current;
+  $('#threadSub').textContent = (t && campaignName(t.campaign_id)) || '';
+}
 function isMine(e) {
+  if (e._camp) return true;
   const t = state.current;
   return e.from_address_email && t.eaccount && e.from_address_email.toLowerCase() === t.eaccount.toLowerCase();
 }
@@ -279,6 +372,10 @@ function renderMsgs() {
   if (!state.emails.length) { box.innerHTML = '<div class="empty">No messages</div>'; return; }
   box.innerHTML = state.emails.map((e) => {
     const me = isMine(e);
+    if (e._camp) {
+      const label = ['You', campaignName(e.campaign_id) || 'Campaign', e.step ? 'Step ' + e.step : '', when(e.timestamp_created)].filter(Boolean).join(' · ');
+      return `<div class="msg me camp"><div class="meta">${esc(label)}</div>${e.subject ? `<div class="msubj">${esc(e.subject)}</div>` : ''}${autolink(cleanBody(e))}</div>`;
+    }
     const meta = `<div class="meta">${esc(me ? 'You' : nameOf(e.from_address_json, e.from_address_email))} · ${esc(when(e.timestamp_created))}</div>`;
     return `<div class="msg ${me ? 'me' : ''}">${meta}${e._html || autolink(cleanBody(e))}</div>`;
   }).join('');
@@ -288,7 +385,12 @@ function back() {
   show('list'); renderThreads();
 }
 $('#backBtn').onclick = () => history.back();
-window.addEventListener('popstate', () => { if (!$('#list').classList.contains('on')) back(); });
+// Back from settings returns to the conversation if one was open there.
+window.addEventListener('popstate', () => {
+  $('#tplSheet').classList.remove('on');
+  if ($('#settings').classList.contains('on') && state.current && history.state && history.state.v === 'thread') { show('thread'); return; }
+  if (!$('#list').classList.contains('on')) back();
+});
 
 // ---------- composer ----------
 function renderPreview() {
@@ -299,10 +401,12 @@ $('#reply').addEventListener('input', () => {
   if (state.current) localStorage.setItem('draft:' + state.current.thread_id, $('#reply').value);
   renderPreview();
 });
+const calSnippet = () => store.calUrl ? (store.calText ? `[${store.calText}](${store.calUrl})` : store.calUrl) : '';
 $('#calBtn').onclick = () => {
-  const url = store.calUrl;
-  if (!url) { toast('Add your Calendly link in Settings first'); return; }
-  const snippet = store.calText ? `[${store.calText}](${url})` : url;
+  if (!store.calUrl) { toast('Add your Calendly link in Settings first'); return; }
+  insertText(calSnippet());
+};
+function insertText(snippet) {
   const ta = $('#reply');
   const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
   const before = ta.value.slice(0, s), after = ta.value.slice(e);
@@ -312,16 +416,17 @@ $('#calBtn').onclick = () => {
   const pos = (before + pad + snippet).length;
   ta.setSelectionRange(pos, pos);
   ta.dispatchEvent(new Event('input'));
-};
+}
 $('#sendBtn').onclick = async () => {
   const text = $('#reply').value.trim();
   const t = state.current;
   if (!text || !t) return;
-  // Reply to the newest message in the thread.
-  const latest = state.emails[state.emails.length - 1];
+  // Reply to the newest Unibox message (campaign emails can't be replied to by id).
+  const threadEmails = state.emails.filter((e) => !e._camp);
+  const latest = threadEmails[threadEmails.length - 1];
   const lm = t.latest_message || {};
   const replyToId = (latest && latest.id) || lm.id;
-  const lastReceived = [...state.emails].reverse().find((e) => !isMine(e));
+  const lastReceived = [...threadEmails].reverse().find((e) => !isMine(e));
   const to = t.lead || (lastReceived && lastReceived.from_address_email) || lm.from_address_email;
   const from = t.eaccount || (latest && latest.eaccount);
   let subject = (latest && latest.subject) || lm.subject || '';
@@ -347,11 +452,101 @@ $('#sendBtn').onclick = async () => {
   }
 };
 
-// ---------- settings ----------
-$('#settingsBtn').onclick = () => {
-  $('#calUrl').value = store.calUrl; $('#calText').value = store.calText;
-  show('settings'); history.pushState({ v: 'settings' }, '');
+// ---------- templates ----------
+// Stored on this phone: [{ id, client ('' = all clients), name, body }]
+function templates() { try { return JSON.parse(localStorage.getItem('templates') || '[]'); } catch { return []; } }
+function saveTemplates(list) { localStorage.setItem('templates', JSON.stringify(list)); }
+
+function leadFirstName() {
+  const lastReceived = [...state.emails].reverse().find((e) => !isMine(e));
+  const name = lastReceived ? nameOf(lastReceived.from_address_json) : '';
+  return name.trim().split(/\s+/)[0] || 'there';
+}
+function fillTemplate(body) {
+  return body.replace(/\{first_name\}/gi, leadFirstName()).replace(/\{calendly\}/gi, calSnippet() || '{calendly}');
+}
+
+$('#tplBtn').onclick = () => {
+  const client = state.current ? clientOf(state.current.campaign_id) : '';
+  const list = templates().filter((t) => !t.client || t.client === client);
+  const sheet = $('#tplSheetBody');
+  sheet.innerHTML = `<h3>Templates${client ? ' · ' + esc(client) : ''}</h3>` +
+    (list.length ? list.map((t) => `<button class="row" data-id="${esc(t.id)}">
+        <div class="top"><span class="who">${esc(t.name || 'Untitled')}</span><span class="when">${t.client ? '' : 'All clients'}</span></div>
+        <div class="prev">${esc(t.body)}</div></button>`).join('')
+      : `<div class="empty">No templates for ${esc(client || 'this conversation')} yet.</div>`) +
+    `<div class="more"><button id="tplManage">Manage templates</button></div>`;
+  $('#tplSheet').classList.add('on');
 };
+$('#tplSheet').addEventListener('click', (ev) => {
+  if (ev.target.id === 'tplManage') {
+    $('#tplSheet').classList.remove('on');
+    openSettings(state.current ? clientOf(state.current.campaign_id) : '');
+    return;
+  }
+  const row = ev.target.closest('.row');
+  if (row) {
+    const t = templates().find((x) => x.id === row.dataset.id);
+    if (t) {
+      if (/\{calendly\}/i.test(t.body) && !store.calUrl) toast('Tip: add your Calendly link in Settings');
+      insertText(fillTemplate(t.body));
+    }
+  }
+  if (row || ev.target === ev.currentTarget) $('#tplSheet').classList.remove('on');
+});
+
+let editingTpl = null;
+function renderTplSettings(cur = $('#tplClient').value) {
+  const sel = $('#tplClient');
+  const clients = allClients();
+  if (cur && !clients.includes(cur)) clients.push(cur);
+  sel.innerHTML = '<option value="">All clients</option>' + clients.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  sel.value = cur;
+  const list = templates().filter((t) => (t.client || '') === sel.value);
+  $('#tplList').innerHTML = list.length ? list.map((t) => `<div class="tpl" data-id="${esc(t.id)}">
+      <div class="top"><span class="name">${esc(t.name || 'Untitled')}</span>
+        <button class="icon-btn" data-act="edit">Edit</button><button class="icon-btn" data-act="del">Delete</button></div>
+      <div class="body">${esc(t.body)}</div></div>`).join('')
+    : '<div class="hint" style="padding:4px 14px">No templates for this client yet.</div>';
+}
+function openTplForm(t) {
+  editingTpl = t ? t.id : null;
+  $('#tplName').value = t ? t.name : '';
+  $('#tplBody').value = t ? t.body : '';
+  $('#tplForm').hidden = false; $('#tplNew').hidden = true;
+  $('#tplName').focus();
+}
+function closeTplForm() { editingTpl = null; $('#tplForm').hidden = true; $('#tplNew').hidden = false; }
+$('#tplClient').onchange = () => { closeTplForm(); renderTplSettings(); };
+$('#tplNew').onclick = () => openTplForm(null);
+$('#tplCancel').onclick = closeTplForm;
+$('#tplSave').onclick = () => {
+  const name = $('#tplName').value.trim(), body = $('#tplBody').value.trim();
+  if (!body) { toast('Write the message first'); return; }
+  const list = templates();
+  const existing = list.find((t) => t.id === editingTpl);
+  if (existing) Object.assign(existing, { name, body });
+  else list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), client: $('#tplClient').value, name, body });
+  saveTemplates(list); closeTplForm(); renderTplSettings(); toast('Saved ✓');
+};
+$('#tplList').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const id = btn.closest('.tpl').dataset.id;
+  const t = templates().find((x) => x.id === id);
+  if (!t) return;
+  if (btn.dataset.act === 'edit') openTplForm(t);
+  else if (confirm(`Delete "${t.name || 'Untitled'}"?`)) { saveTemplates(templates().filter((x) => x.id !== id)); renderTplSettings(); }
+});
+
+// ---------- settings ----------
+function openSettings(client = '') {
+  $('#calUrl').value = store.calUrl; $('#calText').value = store.calText;
+  closeTplForm();
+  renderTplSettings(client);
+  show('settings'); history.pushState({ v: 'settings' }, '');
+}
+$('#settingsBtn').onclick = () => openSettings('');
 $('#calUrl').oninput = (e) => localStorage.setItem('calUrl', e.target.value.trim());
 $('#calText').oninput = (e) => localStorage.setItem('calText', e.target.value.trim());
 $('#settingsBack').onclick = () => history.back();
@@ -366,12 +561,13 @@ async function login() {
     await api('/api/threads?filter=received').then((r) => {
       state.threads = r.data || []; state.cursor = r.has_more ? r.next_starting_after : null; renderThreads();
     });
+    loadCampaigns();
   } catch (e) { show('login'); $('#loginErr').textContent = e.message; }
 }
 $('#loginBtn').onclick = login;
 $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
-if (store.pw) { show('list'); loadThreads(); } else show('login');
+if (store.pw) { show('list'); loadThreads(); loadCampaigns(); } else show('login');
 </script>
 </body>
 </html>

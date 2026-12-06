@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Unibox">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="/manifest.json">
+<title>Unibox</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --me:#eff6ff; --them:#f3f4f6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0b0b0c; --fg:#f3f4f6; --muted:#9ca3af; --line:#26272b; --accent:#60a5fa; --me:#172033; --them:#1a1b1e; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+  a { color:var(--accent); }
+  .screen { display:none; height:100%; flex-direction:column; }
+  .screen.on { display:flex; }
+  header { display:flex; align-items:center; gap:8px; padding:12px 14px; padding-top:max(12px, env(safe-area-inset-top));
+    border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .icon-btn { padding:6px 10px; border-radius:8px; font-size:15px; color:var(--accent); }
+  .tabs { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); }
+  .tabs button { padding:6px 12px; border-radius:999px; font-size:14px; border:1px solid var(--line); }
+  .tabs button.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+  .scroll { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .row { display:block; width:100%; text-align:left; padding:12px 14px; border-bottom:1px solid var(--line); }
+  .row .top { display:flex; gap:8px; align-items:baseline; }
+  .row .who { font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .when { color:var(--muted); font-size:13px; flex:none; }
+  .row .subj { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .prev { color:var(--muted); font-size:14px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .row.unread .who::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent); margin-right:6px; vertical-align:middle; }
+  .empty, .more { padding:24px; text-align:center; color:var(--muted); }
+  .more button { color:var(--accent); padding:10px; }
+  .msgs { padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:88%; padding:10px 12px; border-radius:14px; background:var(--them); align-self:flex-start;
+    white-space:pre-wrap; word-wrap:break-word; overflow-wrap:anywhere; }
+  .msg.me { background:var(--me); align-self:flex-end; }
+  .msg .meta { font-size:12px; color:var(--muted); margin-bottom:4px; white-space:normal; }
+  .composer { border-top:1px solid var(--line); padding:8px 10px; padding-bottom:max(8px, env(safe-area-inset-bottom)); }
+  .composer textarea { width:100%; min-height:90px; max-height:40vh; resize:vertical; padding:10px; border-radius:10px;
+    border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
+  .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .bar .grow { flex:1; }
+  .chip { padding:8px 12px; border-radius:999px; border:1px solid var(--line); font-size:14px; }
+  .send { padding:9px 20px; border-radius:999px; background:var(--accent); color:#fff; font-weight:600; }
+  .send:disabled { opacity:.5; }
+  .preview { font-size:13px; color:var(--muted); margin-top:6px; max-height:72px; overflow:auto; }
+  .preview:empty { display:none; }
+  .center { flex:1; display:flex; flex-direction:column; justify-content:center; padding:24px; gap:12px; max-width:420px; margin:0 auto; width:100%; }
+  .center input, .field input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
+  .field { padding:12px 14px; }
+  .field label { display:block; font-size:14px; color:var(--muted); margin-bottom:6px; }
+  .hint { font-size:13px; color:var(--muted); }
+  .err { color:#dc2626; font-size:14px; min-height:1em; }
+  .toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--fg); color:var(--bg);
+    padding:10px 16px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<section id="login" class="screen">
+  <div class="center">
+    <h2 style="margin:0">Unibox</h2>
+    <input id="pw" type="password" placeholder="App password" autocomplete="current-password">
+    <button class="send" id="loginBtn">Open</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+</section>
+
+<!-- Inbox list -->
+<section id="list" class="screen">
+  <header>
+    <h1>Unibox</h1>
+    <button class="icon-btn" id="refreshBtn">Refresh</button>
+    <button class="icon-btn" id="settingsBtn">Settings</button>
+  </header>
+  <div class="tabs">
+    <button data-f="received" class="on">Needs reply</button>
+    <button data-f="unread">Unread</button>
+    <button data-f="all">All</button>
+  </div>
+  <div class="scroll" id="threads"></div>
+</section>
+
+<!-- Conversation -->
+<section id="thread" class="screen">
+  <header>
+    <button class="icon-btn" id="backBtn">‹ Back</button>
+    <h1 id="threadTitle"></h1>
+  </header>
+  <div class="scroll"><div class="msgs" id="msgs"></div></div>
+  <div class="composer">
+    <textarea id="reply" placeholder="Write a reply… Links become clickable. Use [text](url) for a named link."></textarea>
+    <div class="preview" id="preview"></div>
+    <div class="bar">
+      <button class="chip" id="calBtn">+ Calendly</button>
+      <span class="grow"></span>
+      <button class="send" id="sendBtn">Send</button>
+    </div>
+  </div>
+</section>
+
+<!-- Settings -->
+<section id="settings" class="screen">
+  <header>
+    <button class="icon-btn" id="settingsBack">‹ Back</button>
+    <h1>Settings</h1>
+  </header>
+  <div class="field">
+    <label for="calUrl">Your Calendly link</label>
+    <input id="calUrl" type="url" placeholder="https://calendly.com/you/30min" autocapitalize="off">
+  </div>
+  <div class="field">
+    <label for="calText">Link text (optional)</label>
+    <input id="calText" type="text" placeholder="e.g. Grab a time here">
+    <div class="hint" style="margin-top:6px">If set, the link shows as this text. If empty, the plain URL is shown (still clickable).</div>
+  </div>
+  <div class="field">
+    <button class="chip" id="logoutBtn">Log out</button>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const state = { filter: 'received', cursor: null, threads: [], current: null, emails: [] };
+const store = {
+  get pw() { return localStorage.getItem('pw') || ''; },
+  set pw(v) { v ? localStorage.setItem('pw', v) : localStorage.removeItem('pw'); },
+  get calUrl() { return localStorage.getItem('calUrl') || ''; },
+  get calText() { return localStorage.getItem('calText') || ''; },
+};
+
+function show(id) {
+  document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2500);
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'x-app-password': store.pw },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { store.pw = ''; show('login'); throw new Error('Wrong password'); }
+  if (!res.ok) throw new Error(data.message || data.error || 'Request failed (' + res.status + ')');
+  return data;
+}
+
+// ---------- text helpers ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/g;
+
+// Turn typed text into email HTML: [text](url) and bare URLs become real <a> links.
+function toHtml(text) {
+  const parts = [];
+  let last = 0;
+  const md = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let m;
+  while ((m = md.exec(text))) {
+    parts.push(autolink(text.slice(last, m.index)));
+    parts.push(`<a href="${esc(m[2])}">${esc(m[1])}</a>`);
+    last = m.index + m[0].length;
+  }
+  parts.push(autolink(text.slice(last)));
+  return parts.join('').replace(/\n/g, '<br>');
+}
+function autolink(s) {
+  let out = '', last = 0, m;
+  URL_RE.lastIndex = 0;
+  while ((m = URL_RE.exec(s))) {
+    out += esc(s.slice(last, m.index)) + `<a href="${esc(m[0])}">${esc(m[0])}</a>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(s.slice(last));
+}
+// Strip quoted history ("On ... wrote:" and "> " lines) so bubbles show only the new part.
+function cleanBody(e) {
+  let t = (e.body && (e.body.text || htmlToText(e.body.html))) || e.content_preview || '';
+  const cut = t.search(/^\s*(On .{5,200}wrote:|-{2,}\s*Original Message|From: .+\n(Sent|Date): )/mi);
+  if (cut > 0) t = t.slice(0, cut);
+  t = t.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n');
+  return t.replace(/\n{3,}/g, '\n\n').trim();
+}
+function htmlToText(html) {
+  if (!html) return '';
+  const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n'), 'text/html');
+  doc.querySelectorAll('blockquote, .gmail_quote').forEach((n) => n.remove());
+  return doc.body.textContent || '';
+}
+function when(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+  return d.toLocaleDateString([], { month:'short', day:'numeric' });
+}
+const nameOf = (json, fallback) => (json && json[0] && json[0].name) || fallback || '';
+
+// ---------- inbox ----------
+async function loadThreads(more = false) {
+  const box = $('#threads');
+  if (!more) { state.cursor = null; state.threads = []; box.innerHTML = '<div class="empty">Loading…</div>'; }
+  try {
+    const q = new URLSearchParams({ filter: state.filter });
+    if (more && state.cursor) q.set('cursor', state.cursor);
+    const r = await api('/api/threads?' + q);
+    state.threads.push(...(r.data || []));
+    state.cursor = r.has_more ? r.next_starting_after : null;
+    renderThreads();
+  } catch (e) {
+    box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+function renderThreads() {
+  const box = $('#threads');
+  if (!state.threads.length) { box.innerHTML = '<div class="empty">Nothing here 🎉</div>'; return; }
+  box.innerHTML = state.threads.map((t, i) => {
+    const lm = t.latest_message || {};
+    const who = lm.type === 'received' ? nameOf(lm.from_address_json, t.lead) : (t.lead || lm.to_address_email_list);
+    return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">
+      <div class="top"><span class="who">${esc(who || '(unknown)')}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
+      <div class="subj">${esc(lm.subject)}</div>
+      <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(lm.preview)}</div>
+    </button>`;
+  }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
+}
+$('#threads').addEventListener('click', (ev) => {
+  if (ev.target.closest('#moreBtn')) return loadThreads(true);
+  const row = ev.target.closest('.row');
+  if (row) openThread(state.threads[row.dataset.i]);
+});
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  state.filter = b.dataset.f;
+  loadThreads();
+}));
+$('#refreshBtn').onclick = () => loadThreads();
+
+// ---------- conversation ----------
+async function openThread(t) {
+  state.current = t; state.emails = [];
+  const lm = t.latest_message || {};
+  $('#threadTitle').textContent = t.lead || lm.from_address_email || 'Conversation';
+  $('#msgs').innerHTML = '<div class="empty">Loading…</div>';
+  $('#reply').value = localStorage.getItem('draft:' + t.thread_id) || '';
+  renderPreview();
+  show('thread');
+  history.pushState({ v: 'thread' }, '');
+  try {
+    const r = await api('/api/thread/' + encodeURIComponent(t.thread_id));
+    state.emails = (r.data || []).sort((a, b) => new Date(a.timestamp_created) - new Date(b.timestamp_created));
+    renderMsgs();
+    if (t.is_unread) {
+      api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read', { method: 'POST' }).catch(() => {});
+      t.is_unread = false;
+    }
+  } catch (e) {
+    $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+function isMine(e) {
+  const t = state.current;
+  return e.from_address_email && t.eaccount && e.from_address_email.toLowerCase() === t.eaccount.toLowerCase();
+}
+function renderMsgs() {
+  const box = $('#msgs');
+  if (!state.emails.length) { box.innerHTML = '<div class="empty">No messages</div>'; return; }
+  box.innerHTML = state.emails.map((e) => {
+    const me = isMine(e);
+    const meta = `<div class="meta">${esc(me ? 'You' : nameOf(e.from_address_json, e.from_address_email))} · ${esc(when(e.timestamp_created))}</div>`;
+    return `<div class="msg ${me ? 'me' : ''}">${meta}${e._html || autolink(cleanBody(e))}</div>`;
+  }).join('');
+  const sc = box.parentElement; sc.scrollTop = sc.scrollHeight;
+}
+function back() {
+  show('list'); renderThreads();
+}
+$('#backBtn').onclick = () => history.back();
+window.addEventListener('popstate', () => { if (!$('#list').classList.contains('on')) back(); });
+
+// ---------- composer ----------
+function renderPreview() {
+  const v = $('#reply').value;
+  $('#preview').innerHTML = /https?:\/\//.test(v) ? 'Preview: ' + toHtml(v) : '';
+}
+$('#reply').addEventListener('input', () => {
+  if (state.current) localStorage.setItem('draft:' + state.current.thread_id, $('#reply').value);
+  renderPreview();
+});
+$('#calBtn').onclick = () => {
+  const url = store.calUrl;
+  if (!url) { toast('Add your Calendly link in Settings first'); return; }
+  const snippet = store.calText ? `[${store.calText}](${url})` : url;
+  const ta = $('#reply');
+  const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, s), after = ta.value.slice(e);
+  const pad = before && !/\s$/.test(before) ? ' ' : '';
+  ta.value = before + pad + snippet + after;
+  ta.focus();
+  const pos = (before + pad + snippet).length;
+  ta.setSelectionRange(pos, pos);
+  ta.dispatchEvent(new Event('input'));
+};
+$('#sendBtn').onclick = async () => {
+  const text = $('#reply').value.trim();
+  const t = state.current;
+  if (!text || !t) return;
+  // Reply to the newest message in the thread.
+  const latest = state.emails[state.emails.length - 1];
+  const lm = t.latest_message || {};
+  const replyToId = (latest && latest.id) || lm.id;
+  const lastReceived = [...state.emails].reverse().find((e) => !isMine(e));
+  const to = t.lead || (lastReceived && lastReceived.from_address_email) || lm.from_address_email;
+  const from = t.eaccount || (latest && latest.eaccount);
+  let subject = (latest && latest.subject) || lm.subject || '';
+  if (!/^re:/i.test(subject)) subject = 'Re: ' + subject;
+  if (!replyToId || !to || !from) { toast('Could not work out who to reply to'); return; }
+  if (!confirm(`Send to ${to}?`)) return;
+
+  const btn = $('#sendBtn');
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    await api('/api/reply', { method: 'POST', body: JSON.stringify({ reply_to_id: replyToId, subject, from, to, body: toHtml(text) }) });
+    localStorage.removeItem('draft:' + t.thread_id);
+    $('#reply').value = ''; renderPreview();
+    toast('Sent ✓');
+    state.emails.push({ from_address_email: from, timestamp_created: new Date().toISOString(), _html: toHtml(text).replace(/<br>/g, '\n') });
+    renderMsgs();
+    // It's answered now, so drop it from "Needs reply".
+    if (state.filter === 'received') state.threads = state.threads.filter((x) => x !== t);
+  } catch (e) {
+    toast('Failed: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send';
+  }
+};
+
+// ---------- settings ----------
+$('#settingsBtn').onclick = () => {
+  $('#calUrl').value = store.calUrl; $('#calText').value = store.calText;
+  show('settings'); history.pushState({ v: 'settings' }, '');
+};
+$('#calUrl').oninput = (e) => localStorage.setItem('calUrl', e.target.value.trim());
+$('#calText').oninput = (e) => localStorage.setItem('calText', e.target.value.trim());
+$('#settingsBack').onclick = () => history.back();
+$('#logoutBtn').onclick = () => { store.pw = ''; location.reload(); };
+
+// ---------- login ----------
+async function login() {
+  store.pw = $('#pw').value;
+  $('#loginErr').textContent = '';
+  try {
+    show('list');
+    await api('/api/threads?filter=received').then((r) => {
+      state.threads = r.data || []; state.cursor = r.has_more ? r.next_starting_after : null; renderThreads();
+    });
+  } catch (e) { show('login'); $('#loginErr').textContent = e.message; }
+}
+$('#loginBtn').onclick = login;
+$('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+
+if (store.pw) { show('list'); loadThreads(); } else show('login');
+</script>
+</body>
+</html>

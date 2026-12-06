@@ -1,0 +1,110 @@
+// Shared /api/* handler, written against standard Request/Response so it runs
+// both on Cloudflare Workers (src/worker.js) and in Node (server.js).
+
+const DEFAULT_API_BASE = 'https://api.plusvibe.ai/api/v1';
+
+// Brute-force brake. On Workers this is per-isolate memory: a speed bump, not a guarantee.
+const failures = new Map(); // ip -> { count, until }
+
+function json(status, data) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  });
+}
+
+async function safeEqual(a, b) {
+  // Hash both so the comparison takes the same time whatever the input.
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const x = new Uint8Array(ha), y = new Uint8Array(hb);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+async function checkAuth(request, env, ip) {
+  const f = failures.get(ip);
+  if (f && f.until > Date.now()) return 'locked';
+  const ok = await safeEqual(request.headers.get('x-app-password') || '', env.APP_PASSWORD);
+  if (ok) { failures.delete(ip); return 'ok'; }
+  const count = (f ? f.count : 0) + 1;
+  failures.set(ip, { count, until: count >= 5 ? Date.now() + 5 * 60 * 1000 : 0 });
+  if (failures.size > 10000) failures.clear();
+  return 'bad';
+}
+
+async function plusvibe(env, method, apiPath, { query = {}, body } = {}) {
+  const url = new URL((env.PLUSVIBE_API_BASE || DEFAULT_API_BASE) + apiPath);
+  url.searchParams.set('workspace_id', env.PLUSVIBE_WORKSPACE_ID);
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  const res = await fetch(url, {
+    method,
+    headers: { 'x-api-key': env.PLUSVIBE_API_KEY, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { message: text }; }
+  return json(res.status, data);
+}
+
+export function missingConfig(env) {
+  return ['PLUSVIBE_API_KEY', 'PLUSVIBE_WORKSPACE_ID', 'APP_PASSWORD'].filter((k) => !env[k]);
+}
+
+export async function handleApi(request, env, ip) {
+  try {
+    const missing = missingConfig(env);
+    if (missing.length) return json(500, { message: 'Server not configured, missing: ' + missing.join(', ') });
+
+    const auth = await checkAuth(request, env, ip || 'unknown');
+    if (auth === 'locked') return json(429, { message: 'Too many wrong passwords. Wait 5 minutes.' });
+    if (auth !== 'ok') return json(401, { message: 'Wrong password' });
+
+    const url = new URL(request.url);
+    const p = url.pathname;
+    const method = request.method;
+
+    // GET /api/threads?filter=received|all|unread&cursor=...
+    if (method === 'GET' && p === '/api/threads') {
+      const filter = url.searchParams.get('filter') || 'received';
+      const query = { limit: 30, starting_after: url.searchParams.get('cursor') };
+      if (filter === 'received') query.latest_message_type = 'received';
+      if (filter === 'unread') query.is_unread = 'true';
+      return plusvibe(env, 'GET', '/unibox/threads', { query });
+    }
+
+    // GET /api/thread/:id -> all messages in the conversation
+    let m = p.match(/^\/api\/thread\/([\w-]+)$/);
+    if (method === 'GET' && m) {
+      return plusvibe(env, 'GET', '/unibox/emails', { query: { thread_id: m[1], email_type: 'all' } });
+    }
+
+    // POST /api/thread/:id/read
+    m = p.match(/^\/api\/thread\/([\w-]+)\/read$/);
+    if (method === 'POST' && m) {
+      return plusvibe(env, 'POST', `/unibox/threads/${m[1]}/mark-as-read`, { body: { workspace_id: env.PLUSVIBE_WORKSPACE_ID } });
+    }
+
+    // POST /api/reply { reply_to_id, subject, from, to, body(html), cc? }
+    if (method === 'POST' && p === '/api/reply') {
+      let b;
+      try { b = await request.json(); } catch { return json(400, { message: 'Invalid JSON' }); }
+      for (const k of ['reply_to_id', 'subject', 'from', 'to', 'body']) {
+        if (!b[k]) return json(400, { message: `Missing ${k}` });
+      }
+      const body = { reply_to_id: b.reply_to_id, subject: b.subject, from: b.from, to: b.to, body: b.body };
+      if (b.cc) body.cc = b.cc;
+      return plusvibe(env, 'POST', '/unibox/emails/reply', { body });
+    }
+
+    return json(404, { message: 'Not found' });
+  } catch (e) {
+    console.error(e);
+    return json(502, { message: 'Server error: ' + e.message });
+  }
+}

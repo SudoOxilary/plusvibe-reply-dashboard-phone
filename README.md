@@ -1,0 +1,41 @@
+# Unibox on your phone
+
+A very simple phone web app for replying to your PlusVibe Unibox. Replies go out as HTML, so links work (including a one-tap **+ Calendly** button).
+
+## What you need
+- A PlusVibe **Business** plan (that's where you get an API key)
+- Your API key and workspace ID: PlusVibe → Settings → API
+
+## Host it on Cloudflare (free, recommended)
+One-time setup, about 5 minutes:
+```bash
+npm install
+npx wrangler login                              # opens the browser to sign in to Cloudflare
+npx wrangler secret put PLUSVIBE_API_KEY        # paste each value when asked
+npx wrangler secret put PLUSVIBE_WORKSPACE_ID
+npx wrangler secret put APP_PASSWORD            # any password you choose
+npx wrangler deploy
+```
+You get a URL like `https://unibox-reply.<your-subdomain>.workers.dev`. Open it on your phone, enter your `APP_PASSWORD`, then add it to your home screen: Share → **Add to Home Screen** on iPhone, or ⋮ → **Add to Home screen** on Android.
+
+After you change the code, run `npx wrangler deploy` again. Your secrets stay set.
+
+To test the Cloudflare version locally, put the three values in a `.dev.vars` file (same format as `.env`) and run `npx wrangler dev`.
+
+## Or run it with plain Node
+For your computer, a VPS, Render, Railway, and so on. Needs Node 18 or newer.
+```bash
+cp .env.example .env    # then fill in the 3 values
+node server.js          # open http://localhost:3000
+```
+
+## Using it
+- **Needs reply** lists conversations where the lead wrote last. **Unread** and **All** are the other tabs.
+- Tap a conversation, type your reply, and tap **Send**.
+- Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
+- **+ Calendly**: set your link once in Settings (and optional link text). After that it's one tap.
+- Unsent drafts are saved on the phone.
+
+## Security
+- Your PlusVibe API key stays on the server and never goes to the phone.
+- The app is protected by `APP_PASSWORD`. After 5 wrong guesses, that device is locked out for 5 minutes. On Cloudflare this lockout is only partial, so pick a long password.

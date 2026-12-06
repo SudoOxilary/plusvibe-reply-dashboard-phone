@@ -6,7 +6,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
-      return handleApi(request, env, request.headers.get('CF-Connecting-IP'));
+      // Saved replies live in the REPLIES KV namespace (see wrangler.toml).
+      const store = env.REPLIES && { get: () => env.REPLIES.get('replies'), put: (v) => env.REPLIES.put('replies', v) };
+      return handleApi(request, env, request.headers.get('CF-Connecting-IP'), store);
     }
     return env.ASSETS.fetch(request);
   },

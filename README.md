@@ -14,6 +14,7 @@ npx wrangler login                              # opens the browser to sign in t
 npx wrangler secret put PLUSVIBE_API_KEY        # paste each value when asked
 npx wrangler secret put PLUSVIBE_WORKSPACE_ID
 npx wrangler secret put APP_PASSWORD            # any password you choose
+npx wrangler kv namespace create REPLIES        # storage for templates + links; paste the id it prints into wrangler.toml
 npx wrangler deploy
 ```
 You get a URL like `https://unibox-reply.<your-subdomain>.workers.dev`. Open it on your phone, enter your `APP_PASSWORD`, then add it to your home screen: Share → **Add to Home Screen** on iPhone, or ⋮ → **Add to Home screen** on Android.
@@ -34,9 +35,10 @@ node server.js          # open http://localhost:3000
 - Under the tabs, **All clients** is the master inbox (every client together). Tap a client chip to see only that client's conversations. Each chip shows how many it has, and the app remembers your choice. Conversations from campaigns without a `[tag]` are under **Other**. The inbox only loads conversations from the last 7 days, to stay under PlusVibe's rate limit.
 - Tap a conversation, type your reply, and tap **Send**.
 - Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
-- **+ Calendly**: set your link once in Settings (and optional link text). After that it's one tap.
+- **+ Calendly**: set a link in Settings (and optional link text). Any link works, not only Calendly. Set a default under "All clients", and a different one per client if you like. After that it's one tap, and it picks the conversation's client link.
 - Each conversation shows its campaign name and the campaign emails you sent the lead (dashed bubbles, with the step number), so you can see what they're replying to.
-- **Templates**: save replies per client in Settings. The client is the `[tag]` in the campaign name, e.g. `[scalingcontractors] Roofers US` belongs to `scalingcontractors`. In a conversation, **Templates** shows that client's templates plus any saved for "All clients". `{first_name}` and `{calendly}` are filled in when you insert one. Templates are saved on the phone.
+- **Templates and links are synced**: they're saved on the server (Cloudflare KV, or `data/replies.json` with plain Node), so the phone and PC show the same ones. Templates saved on a device before syncing existed are uploaded the first time it opens the new version.
+- **Templates**: save replies per client in Settings. The client is the `[tag]` in the campaign name, e.g. `[scalingcontractors] Roofers US` belongs to `scalingcontractors`. In a conversation, **Templates** shows that client's templates plus any saved for "All clients". `{first_name}` and `{calendly}` are filled in when you insert one.
 - Unsent drafts are saved on the phone.
 
 ## Security

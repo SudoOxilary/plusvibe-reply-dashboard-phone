@@ -7,6 +7,13 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
+# Saved reply templates and Calendly links, shared by every device.
+# Create it once with:  npx wrangler kv namespace create REPLIES
+# then paste the id it prints below.
+[[kv_namespaces]]
+binding = "REPLIES"
+id = "PASTE_ID_HERE"
+
 # Secrets are NOT stored here. Set them with:
 #   npx wrangler secret put PLUSVIBE_API_KEY
 #   npx wrangler secret put PLUSVIBE_WORKSPACE_ID

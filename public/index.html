@@ -145,22 +145,26 @@
   </header>
   <div class="scroll">
   <div class="field">
-    <label for="calUrl">Your Calendly link</label>
-    <input id="calUrl" type="url" placeholder="https://calendly.com/you/30min" autocapitalize="off">
-  </div>
-  <div class="field">
-    <label for="calText">Link text (optional)</label>
-    <input id="calText" type="text" placeholder="e.g. Grab a time here">
-    <div class="hint" style="margin-top:6px">If set, the link shows as this text. If empty, the plain URL is shown (still clickable).</div>
-  </div>
-
-  <div class="section">Reply templates</div>
-  <div class="field">
     <label for="tplClient">Client</label>
     <select id="tplClient"></select>
     <div class="hint" id="clientsHint"></div>
-    <div class="hint" style="margin-top:6px">The client is the [tag] in the campaign name, e.g. [scalingcontractors]. "All clients" templates show in every conversation.
-      In a template, {first_name} becomes the lead's first name and {calendly} your Calendly link.</div>
+    <div class="hint" style="margin-top:6px">The client is the [tag] in the campaign name, e.g. [scalingcontractors].
+      Everything here is saved on the server, so it's the same on your phone and PC.</div>
+  </div>
+
+  <div class="section">Calendly / booking link</div>
+  <div class="field">
+    <label for="calUrl" id="calLabel">Link</label>
+    <input id="calUrl" type="url" placeholder="https://calendly.com/you/30min" autocapitalize="off">
+    <label for="calText" style="margin-top:10px">Link text (optional)</label>
+    <input id="calText" type="text" placeholder="e.g. Grab a time here">
+    <div class="hint" id="calHint" style="margin-top:6px"></div>
+  </div>
+
+  <div class="section">Reply templates</div>
+  <div class="field" style="padding-bottom:0">
+    <div class="hint">"All clients" templates show in every conversation.
+      In a template, {first_name} becomes the lead's first name and {calendly} the client's Calendly link.</div>
   </div>
   <div id="tplList"></div>
   <div class="field" id="tplForm" hidden>
@@ -193,8 +197,6 @@ const state = { client: localStorage.getItem('client') || '', filter: 'received'
 const store = {
   get pw() { return localStorage.getItem('pw') || ''; },
   set pw(v) { v ? localStorage.setItem('pw', v) : localStorage.removeItem('pw'); },
-  get calUrl() { return localStorage.getItem('calUrl') || ''; },
-  get calText() { return localStorage.getItem('calText') || ''; },
 };
 
 function show(id) {
@@ -298,6 +300,7 @@ function allClients() {
   const set = new Set();
   for (const id of state.campaigns.keys()) { const c = clientOf(id); if (c) set.add(c); }
   for (const t of templates()) if (t.client) set.add(normClient(t.client));
+  for (const k of Object.keys(saved.calendly)) if (k) set.add(k);
   return [...set].sort();
 }
 
@@ -474,9 +477,15 @@ $('#reply').addEventListener('input', () => {
   if (state.current) localStorage.setItem('draft:' + state.current.thread_id, $('#reply').value);
   renderPreview();
 });
-const calSnippet = () => store.calUrl ? (store.calText ? `[${store.calText}](${store.calUrl})` : store.calUrl) : '';
+const currentClient = () => (state.current ? clientOf(state.current.campaign_id) : '');
+// The client's own Calendly link, else the "All clients" one.
+const calFor = (client) => saved.calendly[client] || saved.calendly[''] || null;
+const calSnippet = (client = currentClient()) => {
+  const c = calFor(client);
+  return c ? (c.text ? `[${c.text}](${c.url})` : c.url) : '';
+};
 $('#calBtn').onclick = () => {
-  if (!store.calUrl) { toast('Add your Calendly link in Settings first'); return; }
+  if (!calSnippet()) { toast('Add your Calendly link in Settings first'); return; }
   insertText(calSnippet());
 };
 function insertText(snippet) {
@@ -526,9 +535,32 @@ $('#sendBtn').onclick = async () => {
 };
 
 // ---------- templates ----------
-// Stored on this phone: [{ id, client ('' = all clients), name, body }]
-function templates() { try { return JSON.parse(localStorage.getItem('templates') || '[]'); } catch { return []; } }
-function saveTemplates(list) { localStorage.setItem('templates', JSON.stringify(list)); }
+// Saved on the server, shared by every device: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
+// client '' = all clients. A copy is kept on the device so it shows instantly and offline.
+let saved = { calendly: {}, templates: [] };
+try { saved = { ...saved, ...JSON.parse(localStorage.getItem('replies') || '{}') }; } catch {}
+const templates = () => saved.templates;
+function applyReplies(d) {
+  saved = { calendly: d.calendly || {}, templates: d.templates || [] };
+  localStorage.setItem('replies', JSON.stringify(saved));
+  if ($('#settings').classList.contains('on') && $('#tplForm').hidden && document.activeElement?.tagName !== 'INPUT') renderTplSettings();
+}
+async function loadReplies() {
+  try {
+    applyReplies(await api('/api/replies'));
+    // Before syncing, templates and the Calendly link were saved on each device. Upload them once.
+    const oldTpl = JSON.parse(localStorage.getItem('templates') || '[]');
+    const oldCal = localStorage.getItem('calUrl');
+    if (oldTpl.length || oldCal) {
+      const calendly = oldCal ? { '': { url: oldCal, text: localStorage.getItem('calText') || '' } } : {};
+      applyReplies(await api('/api/replies/import', { method: 'POST', body: JSON.stringify({ templates: oldTpl, calendly }) }));
+      ['templates', 'calUrl', 'calText'].forEach((k) => localStorage.removeItem(k));
+      if (oldTpl.length) toast('Your templates are now synced across devices ✓');
+    }
+  } catch (e) { if (!/password/i.test(e.message)) console.warn('replies:', e.message); }
+}
+// Pick up changes made on another device when the app comes back to the front.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store.pw) loadReplies(); });
 
 function leadFirstName() {
   const lastReceived = [...state.emails].reverse().find((e) => !isMine(e));
@@ -540,7 +572,7 @@ function fillTemplate(body) {
 }
 
 $('#tplBtn').onclick = () => {
-  const client = state.current ? clientOf(state.current.campaign_id) : '';
+  const client = currentClient();
   const list = templates().filter((t) => !t.client || normClient(t.client) === client);
   const sheet = $('#tplSheetBody');
   sheet.innerHTML = `<h3>Templates${client ? ' · ' + esc(client) : ''}</h3>` +
@@ -561,7 +593,7 @@ $('#tplSheet').addEventListener('click', (ev) => {
   if (row) {
     const t = templates().find((x) => x.id === row.dataset.id);
     if (t) {
-      if (/\{calendly\}/i.test(t.body) && !store.calUrl) toast('Tip: add your Calendly link in Settings');
+      if (/\{calendly\}/i.test(t.body) && !calSnippet()) toast('Tip: add your Calendly link in Settings');
       insertText(fillTemplate(t.body));
     }
   }
@@ -575,6 +607,12 @@ function renderTplSettings(cur = $('#tplClient').value) {
   if (cur && !clients.includes(cur)) clients.push(cur);
   sel.innerHTML = '<option value="">All clients</option>' + clients.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   sel.value = cur;
+  const own = saved.calendly[sel.value], def = saved.calendly[''];
+  $('#calUrl').value = own ? own.url : ''; $('#calText').value = own ? own.text : '';
+  $('#calLabel').textContent = sel.value ? 'Link for ' + sel.value : 'Default link (all clients)';
+  $('#calHint').textContent = sel.value
+    ? (own ? 'Used in ' + sel.value + ' conversations.' : def ? 'Empty: ' + sel.value + ' uses the default link (' + def.url + ').' : 'Empty: no link for ' + sel.value + ' yet.')
+    : 'Any link works (Calendly, Cal.com, your site). Used for any client without its own link. If link text is set, the link shows as that text.';
   $('#clientsHint').textContent = clients.length ? ''
     : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr
     : state.campaignsLoaded ? 'No clients found. Put a [tag] in your campaign names.' : 'Loading clients…';
@@ -596,14 +634,16 @@ function closeTplForm() { editingTpl = null; $('#tplForm').hidden = true; $('#tp
 $('#tplClient').onchange = () => { closeTplForm(); renderTplSettings(); };
 $('#tplNew').onclick = () => openTplForm(null);
 $('#tplCancel').onclick = closeTplForm;
-$('#tplSave').onclick = () => {
+$('#tplSave').onclick = async () => {
   const name = $('#tplName').value.trim(), body = $('#tplBody').value.trim();
   if (!body) { toast('Write the message first'); return; }
-  const list = templates();
-  const existing = list.find((t) => t.id === editingTpl);
-  if (existing) Object.assign(existing, { name, body });
-  else list.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), client: $('#tplClient').value, name, body });
-  saveTemplates(list); closeTplForm(); renderTplSettings(); toast('Saved ✓');
+  const existing = templates().find((t) => t.id === editingTpl);
+  const btn = $('#tplSave'); btn.disabled = true;
+  try {
+    const d = await api('/api/templates', { method: 'POST', body: JSON.stringify({ ...(existing || { client: $('#tplClient').value }), name, body }) });
+    closeTplForm(); applyReplies(d); renderTplSettings(); toast('Saved ✓');
+  } catch (e) { toast('Not saved: ' + e.message); }
+  finally { btn.disabled = false; }
 };
 $('#tplList').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button[data-act]');
@@ -612,20 +652,33 @@ $('#tplList').addEventListener('click', (ev) => {
   const t = templates().find((x) => x.id === id);
   if (!t) return;
   if (btn.dataset.act === 'edit') openTplForm(t);
-  else if (confirm(`Delete "${t.name || 'Untitled'}"?`)) { saveTemplates(templates().filter((x) => x.id !== id)); renderTplSettings(); }
+  else if (confirm(`Delete "${t.name || 'Untitled'}"?`)) {
+    api('/api/templates/' + encodeURIComponent(id), { method: 'DELETE' })
+      .then((d) => { applyReplies(d); renderTplSettings(); }, (e) => toast('Not deleted: ' + e.message));
+  }
 });
 
 // ---------- settings ----------
 function openSettings(client = '') {
-  $('#calUrl').value = store.calUrl; $('#calText').value = store.calText;
   closeTplForm();
   renderTplSettings(client);
   show('settings');
+  loadReplies();
   if (!state.campaigns.size) loadCampaigns(true); history.pushState({ v: 'settings' }, '');
 }
 $('#settingsBtn').onclick = () => openSettings('');
-$('#calUrl').oninput = (e) => localStorage.setItem('calUrl', e.target.value.trim());
-$('#calText').oninput = (e) => localStorage.setItem('calText', e.target.value.trim());
+// Saved when you leave the field.
+async function saveCalendly() {
+  const client = $('#tplClient').value, url = $('#calUrl').value.trim(), text = $('#calText').value.trim();
+  const cur = saved.calendly[client];
+  if (url === (cur ? cur.url : '') && text === (cur ? cur.text : '')) return;
+  let ok = !url; try { ok = ok || /^https?:$/.test(new URL(url).protocol); } catch {}
+  if (!ok) { toast('Not a valid link. It should look like https://...'); return; }
+  try { applyReplies(await api('/api/calendly', { method: 'PUT', body: JSON.stringify({ client, url, text }) })); renderTplSettings(); toast(url ? 'Link saved ✓' : 'Link removed'); }
+  catch (e) { toast('Not saved: ' + e.message); }
+}
+$('#calUrl').onchange = saveCalendly;
+$('#calText').onchange = saveCalendly;
 $('#settingsBack').onclick = () => history.back();
 $('#logoutBtn').onclick = () => { store.pw = ''; location.reload(); };
 
@@ -637,13 +690,13 @@ async function login() {
     show('list');
     await api('/api/threads?filter=received'); // checks the password
     await loadCampaigns();
-    loadThreads();
+    loadThreads(); loadReplies();
   } catch (e) { show('login'); $('#loginErr').textContent = e.message; }
 }
 $('#loginBtn').onclick = login;
 $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
-if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads()); } else show('login');
+if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads()); loadReplies(); } else show('login');
 </script>
 </body>
 </html>

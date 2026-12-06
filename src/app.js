@@ -56,11 +56,96 @@ async function plusvibe(env, method, apiPath, { query = {}, body } = {}) {
   return json(res.status, data);
 }
 
+// ---------- saved replies (templates + Calendly links), shared by every device ----------
+// Shape: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
+// client '' = all clients (for Calendly: the default link).
+// `store` is { get(): string|null, put(string) }: Cloudflare KV on Workers, a JSON file in Node.
+const normClient = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+const str = (v, max) => String(v ?? '').slice(0, max);
+
+async function readReplies(store) {
+  let d = null;
+  try { d = JSON.parse((await store.get()) || 'null'); } catch {}
+  return {
+    calendly: d && typeof d.calendly === 'object' && d.calendly ? d.calendly : {},
+    templates: d && Array.isArray(d.templates) ? d.templates : [],
+  };
+}
+
+async function changeReplies(store, fn) {
+  const d = await readReplies(store);
+  fn(d);
+  await store.put(JSON.stringify(d));
+  return json(200, d);
+}
+
+function addTemplate(d, t) {
+  const tpl = {
+    id: str(t.id, 40) || Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    client: normClient(str(t.client, 100)), name: str(t.name, 200), body: str(t.body, 20000),
+  };
+  if (!tpl.body.trim()) return;
+  const i = d.templates.findIndex((x) => x.id === tpl.id);
+  if (i >= 0) d.templates[i] = tpl; else d.templates.push(tpl);
+}
+
+// Any web link works (Calendly, Cal.com, your own site...), it just has to be a real http(s) URL.
+const badUrl = (url) => { if (!url) return false; try { return !/^https?:$/.test(new URL(url).protocol); } catch { return true; } };
+function setCalendly(d, client, c) {
+  const key = normClient(str(client, 100));
+  const url = str(c && c.url, 2000).trim();
+  if (badUrl(url)) return;
+  if (url) d.calendly[key] = { url, text: str(c.text, 200).trim() };
+  else delete d.calendly[key];
+}
+
+async function handleReplies(request, method, p, store) {
+  if (!store) return json(500, { message: 'Saving replies is not set up on the server (see README).' });
+  const body = async () => { try { return await request.json(); } catch { return {}; } };
+
+  // GET /api/replies -> everything
+  if (method === 'GET' && p === '/api/replies') return json(200, await readReplies(store));
+
+  // POST /api/templates { id?, client, name, body } -> add, or update when id exists
+  if (method === 'POST' && p === '/api/templates') {
+    const t = await body();
+    if (!str(t.body, 20000).trim()) return json(400, { message: 'Write the message first' });
+    return changeReplies(store, (d) => addTemplate(d, t));
+  }
+
+  // DELETE /api/templates/:id
+  const m = p.match(/^\/api\/templates\/([\w-]+)$/);
+  if (method === 'DELETE' && m) return changeReplies(store, (d) => { d.templates = d.templates.filter((x) => x.id !== m[1]); });
+
+  // PUT /api/calendly { client, url, text } -> empty url removes the link
+  if (method === 'PUT' && p === '/api/calendly') {
+    const b = await body();
+    if (badUrl(str(b.url, 2000).trim())) return json(400, { message: 'That is not a valid link. It should look like https://...' });
+    return changeReplies(store, (d) => setCalendly(d, b.client, b));
+  }
+
+  // POST /api/replies/import { templates, calendly } -> one-time upload of what a device had saved locally.
+  // Keeps what is already on the server; skips templates it already has.
+  if (method === 'POST' && p === '/api/replies/import') {
+    const b = await body();
+    return changeReplies(store, (d) => {
+      for (const t of Array.isArray(b.templates) ? b.templates.slice(0, 500) : []) {
+        const dup = d.templates.some((x) => x.id === t.id || (x.client === normClient(t.client) && x.body === t.body));
+        if (!dup) addTemplate(d, t);
+      }
+      for (const [client, c] of Object.entries(b.calendly || {})) {
+        if (!d.calendly[normClient(client)]) setCalendly(d, client, c);
+      }
+    });
+  }
+  return null;
+}
+
 export function missingConfig(env) {
   return ['PLUSVIBE_API_KEY', 'PLUSVIBE_WORKSPACE_ID', 'APP_PASSWORD'].filter((k) => !env[k]);
 }
 
-export async function handleApi(request, env, ip) {
+export async function handleApi(request, env, ip, store) {
   try {
     const missing = missingConfig(env);
     if (missing.length) return json(500, { message: 'Server not configured, missing: ' + missing.join(', ') });
@@ -80,6 +165,11 @@ export async function handleApi(request, env, ip) {
       if (filter === 'received') query.latest_message_type = 'received';
       if (filter === 'unread') query.is_unread = 'true';
       return plusvibe(env, 'GET', '/unibox/threads', { query });
+    }
+
+    if (/^\/api\/(replies|templates|calendly)(\/|$)/.test(p)) {
+      const res = await handleReplies(request, method, p, store);
+      if (res) return res;
     }
 
     // GET /api/thread/:id -> all messages in the conversation

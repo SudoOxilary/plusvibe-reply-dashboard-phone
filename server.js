@@ -18,6 +18,13 @@ const STATIC = {
 };
 const PORT = Number(process.env.PORT) || 3000;
 
+// Saved replies (templates + Calendly links) live in data/replies.json.
+const REPLIES_FILE = path.join(dir, 'data', 'replies.json');
+const fileStore = {
+  get: () => (fs.existsSync(REPLIES_FILE) ? fs.readFileSync(REPLIES_FILE, 'utf8') : null),
+  put: (v) => { fs.mkdirSync(path.dirname(REPLIES_FILE), { recursive: true }); fs.writeFileSync(REPLIES_FILE, v); },
+};
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const file = STATIC[url.pathname];
@@ -31,7 +38,7 @@ http.createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
   const request = new Request(url, { method: req.method, headers: req.headers, body: req.method === 'GET' ? undefined : body });
-  const response = await handleApi(request, process.env, req.socket.remoteAddress);
+  const response = await handleApi(request, process.env, req.socket.remoteAddress, fileStore);
   res.writeHead(response.status, Object.fromEntries(response.headers));
   res.end(Buffer.from(await response.arrayBuffer()));
 }).listen(PORT, () => console.log(`Unibox reply app on http://localhost:${PORT}`));

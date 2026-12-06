@@ -499,6 +499,18 @@ $('#reply').addEventListener('input', () => {
   if (state.current) localStorage.setItem('draft:' + state.current.thread_id, $('#reply').value);
   renderPreview();
 });
+// Keep the latest message in view when the phone keyboard opens.
+function scrollMsgsToBottom() {
+  const sc = $('#msgs').parentElement; sc.scrollTop = sc.scrollHeight;
+}
+$('#reply').addEventListener('focus', () => {
+  scrollMsgsToBottom();
+  // The keyboard animates in after focus; catch the end of the resize too.
+  setTimeout(scrollMsgsToBottom, 300);
+});
+(window.visualViewport || window).addEventListener('resize', () => {
+  if (document.activeElement === $('#reply')) scrollMsgsToBottom();
+});
 const currentClient = () => (state.current ? clientOf(state.current.campaign_id) : '');
 // The client's own Calendly link, else the "All clients" one.
 const calFor = (client) => saved.calendly[client] || saved.calendly[''] || null;

@@ -271,16 +271,18 @@ async function loadCampaigns() {
 const campaignName = (id) => (state.campaigns.get(id) || {}).name || '';
 // The client is the [tag] in the campaign name, e.g. "[scalingcontractors] Roofers US" -> "scalingcontractors".
 // Subsequences fall back to their parent campaign's tag.
+// Case and whitespace are ignored: "[ BF ]", "[bf]" and "[ B F ]" are all client "bf".
+const normClient = (s) => (s || '').replace(/\s+/g, '').toLowerCase();
 function clientOf(id) {
   const c = state.campaigns.get(id);
   if (!c) return '';
-  const tag = (n) => { const m = (n || '').match(/\[([^\]]+)\]/); return m ? m[1].trim().toLowerCase() : ''; };
-  return tag(c.name) || (c.parent_id && tag(campaignName(c.parent_id))) || c.name.trim().toLowerCase();
+  const tag = (n) => { const m = (n || '').match(/\[([^\]]*\S[^\]]*)\]/); return m ? normClient(m[1]) : ''; };
+  return tag(c.name) || (c.parent_id && tag(campaignName(c.parent_id))) || normClient(c.name);
 }
 function allClients() {
   const set = new Set();
   for (const id of state.campaigns.keys()) { const c = clientOf(id); if (c) set.add(c); }
-  for (const t of templates()) if (t.client) set.add(t.client);
+  for (const t of templates()) if (t.client) set.add(normClient(t.client));
   return [...set].sort();
 }
 
@@ -468,7 +470,7 @@ function fillTemplate(body) {
 
 $('#tplBtn').onclick = () => {
   const client = state.current ? clientOf(state.current.campaign_id) : '';
-  const list = templates().filter((t) => !t.client || t.client === client);
+  const list = templates().filter((t) => !t.client || normClient(t.client) === client);
   const sheet = $('#tplSheetBody');
   sheet.innerHTML = `<h3>Templates${client ? ' · ' + esc(client) : ''}</h3>` +
     (list.length ? list.map((t) => `<button class="row" data-id="${esc(t.id)}">
@@ -502,7 +504,7 @@ function renderTplSettings(cur = $('#tplClient').value) {
   if (cur && !clients.includes(cur)) clients.push(cur);
   sel.innerHTML = '<option value="">All clients</option>' + clients.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   sel.value = cur;
-  const list = templates().filter((t) => (t.client || '') === sel.value);
+  const list = templates().filter((t) => normClient(t.client) === sel.value);
   $('#tplList').innerHTML = list.length ? list.map((t) => `<div class="tpl" data-id="${esc(t.id)}">
       <div class="top"><span class="name">${esc(t.name || 'Untitled')}</span>
         <button class="icon-btn" data-act="edit">Edit</button><button class="icon-btn" data-act="del">Delete</button></div>

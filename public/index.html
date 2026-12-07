@@ -25,9 +25,12 @@
     border-bottom:1px solid var(--line); }
   header h1 { font-size:18px; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .icon-btn { padding:6px 10px; border-radius:8px; font-size:15px; color:var(--accent); }
-  .tabs { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); }
   .tabs button { padding:6px 12px; border-radius:999px; font-size:14px; border:1px solid var(--line); }
   .tabs button.on { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+  .tabs .ni { margin-left:auto; font-size:13px; color:var(--muted); white-space:nowrap; }
+  .tabs .ni.off { color:#991b1b; border-color:#fca5a5; }
+  .tabs .ni:empty { display:none; }
   .clients { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .clients::-webkit-scrollbar { display:none; }
   .clients:empty { display:none; }
@@ -117,6 +120,7 @@
     <button data-f="received" class="on">Needs reply</button>
     <button data-f="unread">Unread</button>
     <button data-f="all">All</button>
+    <button class="ni" id="niBtn"></button>
   </div>
   <div class="clients" id="clients"></div>
   <div class="scroll" id="threads"></div>
@@ -223,7 +227,7 @@ async function api(path, opts = {}) {
 
 // ---------- text helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?]/g;
+const URL_RE = /\bhttps?:\/\/[^\s<>"')\]\uE000]+[^\s<>"')\].,;:!?\uE000]/g;
 
 // Turn typed text into email HTML: [text](url) and bare URLs become real <a> links.
 function toHtml(text) {
@@ -248,19 +252,73 @@ function autolink(s) {
   }
   return out + esc(s.slice(last));
 }
-// Strip quoted history ("On ... wrote:" and "> " lines) so bubbles show only the new part.
-function cleanBody(e) {
-  let t = (e.body && (e.body.text || htmlToText(e.body.html))) || e.content_preview || '';
-  const cut = t.search(/^\s*(On .{5,200}wrote:|-{2,}\s*Original Message|From: .+\n(Sent|Date): )/mi);
+// A message body as safe bubble HTML: only the new part (quoted history cut off), no images,
+// links kept clickable. The HTML version is preferred: the plain-text one is hard-wrapped at
+// ~76 chars and full of "[image: ...]" and "<https://...>" leftovers.
+// Links whose text differs from their URL are held as \uE000n\uE001 placeholders while the text is cleaned.
+function bodyHtml(e) {
+  const b = e.body || {};
+  const links = [];
+  let t = b.html ? htmlToText(b.html, links) : b.text ? tidyPlain(b.text) : e.content_preview || '';
+  const cut = t.search(/^[ \t]*(On [^\n]{5,200}?(\n[^\n]{0,200}?)?wrote:[ \t]*$|-{2,}\s*Original Message|_{10,}\s*\n\s*From:|From: .+\n(Sent|Date): )/mi);
   if (cut > 0) t = t.slice(0, cut);
-  t = t.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n');
-  return t.replace(/\n{3,}/g, '\n\n').trim();
+  t = t.split('\n').filter((l) => !/^\s*>/.test(l)).map((l) => l.replace(/[ \t ]+/g, ' ').trim()).join('\n');
+  t = t.replace(/\n{3,}/g, '\n\n').trim();
+  return autolink(t).replace(/\uE000(\d+)\uE001/g, (_, i) => {
+    const l = links[i];
+    return l ? `<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a>` : '';
+  });
 }
-function htmlToText(html) {
-  if (!html) return '';
-  const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n'), 'text/html');
-  doc.querySelectorAll('blockquote, .gmail_quote').forEach((n) => n.remove());
-  return doc.body.textContent || '';
+const BLOCK = new Set(['ADDRESS','ARTICLE','BLOCKQUOTE','CENTER','DIV','DL','DT','DD','FOOTER','FORM','H1','H2','H3','H4','H5','H6','HEADER','HR','LI','OL','P','PRE','SECTION','TABLE','TBODY','THEAD','TR','UL']);
+function htmlToText(html, links) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  // Quoted history (Gmail, Apple Mail, Outlook, Yahoo) and things that aren't text.
+  doc.querySelectorAll('head, style, script, title, img, blockquote, .gmail_quote, .gmail_quote_container, .yahoo_quoted, #divRplyFwdMsg, #appendonsend ~ *, [type="cite"]').forEach((n) => n.remove());
+  let out = '';
+  const nl = () => { if (out && !out.endsWith('\n')) out += '\n'; };
+  const walk = (n, pre) => {
+    if (n.nodeType === 3) {
+      if (pre) { out += n.nodeValue; return; }
+      const s = n.nodeValue.replace(/\s+/g, ' ');
+      // Source-formatting whitespace between blocks would otherwise become blank lines.
+      out += !out || out.endsWith('\n') ? s.replace(/^ /, '') : s;
+      return;
+    }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName;
+    if (tag === 'BR') { out += '\n'; return; }
+    if (tag === 'A') {
+      const href = n.getAttribute('href') || '', text = n.textContent.replace(/\s+/g, ' ').trim();
+      // Image-only links vanish; links that show their own URL are autolinked later.
+      if (!text) return;
+      if (/^https?:\/\//i.test(href) && text !== href && text.replace(/^https?:\/\//, '').replace(/\/$/, '') !== href.replace(/^https?:\/\//, '').replace(/\/$/, '')) {
+        out += '\uE000' + links.length + '\uE001'; links.push({ href, text }); return;
+      }
+      out += text; return;
+    }
+    const block = BLOCK.has(tag) || /display:\s*block/i.test(n.getAttribute('style') || '');
+    if (block) nl();
+    if (tag === 'LI') out += '• ';
+    const start = out.length;
+    for (const c of n.childNodes) walk(c, pre || tag === 'PRE');
+    if ((tag === 'TD' || tag === 'TH') && !out.endsWith('\n')) out += ' ';
+    // Signature tables are full of spacer cells and rows: no blank lines inside a table.
+    if (tag === 'TABLE') out = out.slice(0, start) + out.slice(start).replace(/\n[ \t]*(?=\n)/g, '');
+    if (block) nl();
+  };
+  walk(doc.body, false);
+  return out;
+}
+// Plain-text bodies: drop image placeholders and the "<url>" / "[tel:...]" notes mail apps add after links.
+// PlusVibe's list previews arrive HTML-encoded ("&amp;", "&#39;"); turn them back into plain text.
+const unent = (s) => /&[#\w]+;/.test(s || '') ? new DOMParser().parseFromString(String(s), 'text/html').documentElement.textContent : s;
+function tidyPlain(t) {
+  return t.replace(/\r\n?/g, '\n')
+    .replace(/\[image:[^\]]*\]/gi, '')
+    .replace(/(\S)[ \t]*<((https?|mailto|tel):[^>\s]*|\+?[\d\s().-]{7,})>/gi, '$1')
+    .replace(/(\S)[ \t]*\[((https?|mailto|tel):[^\]\s]*)\]/gi, '$1')
+    .replace(/^[ \t]*<(https?:[^>\s]+)>[ \t]*$/gim, '$1')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/gm, '$1$2');
 }
 function when(iso) {
   if (!iso) return '';
@@ -365,7 +423,21 @@ const labelBadge = (t) => t.label ? `<span class="lbl ${esc(String(t.label).toUp
 const isAuto = (t) => AUTO_LABELS.has(String(t.label || '').toUpperCase());
 state.showAuto = localStorage.getItem('showAuto') === '1';
 const inTabRaw = (t) => state.filter === 'unread' ? t.is_unread : state.filter === 'received' ? (t.latest_message || {}).type === 'received' : true;
-const inTab = (t) => inTabRaw(t) && (state.showAuto || !isAuto(t));
+// "Not interested" replies are hidden by default; the button next to the tabs shows them.
+const isNotInterested = (t) => String(t.label || '').toUpperCase() === 'NOT_INTERESTED';
+state.showNI = localStorage.getItem('showNI') === '1';
+const inTab = (t) => inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
+function renderNiBtn() {
+  const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (!state.client || threadClient(t) === state.client)).length;
+  const b = $('#niBtn');
+  b.textContent = state.showNI ? 'Hide not interested' : n ? `Show not interested (${n})` : '';
+  b.classList.toggle('off', state.showNI);
+}
+$('#niBtn').onclick = () => {
+  state.showNI = !state.showNI;
+  localStorage.setItem('showNI', state.showNI ? '1' : '');
+  renderThreads();
+};
 function renderClients() {
   const counts = new Map();
   const tabThreads = state.threads.filter(inTab);
@@ -392,7 +464,7 @@ function autoToggle() {
 }
 function renderThreads() {
   const box = $('#threads');
-  renderClients();
+  renderClients(); renderNiBtn();
   // One fetch ("all") serves every tab; the tabs just filter it here.
   const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => inTab(t) && (!state.client || threadClient(t) === state.client));
   if (!shown.length) {
@@ -407,7 +479,7 @@ function renderThreads() {
       <div class="top"><span class="who">${esc(who || '(unknown)')}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
       ${t.campaign_id && campaignName(t.campaign_id) ? `<div class="camp">${esc(campaignName(t.campaign_id))}</div>` : ''}
       <div class="subj">${labelBadge(t)}${esc(lm.subject)}</div>
-      <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(lm.preview)}</div>
+      <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(unent(lm.preview))}</div>
     </button>`;
   }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
 }
@@ -421,8 +493,8 @@ $('#threads').addEventListener('click', (ev) => {
   const row = ev.target.closest('.row');
   if (row) openThread(state.threads[row.dataset.i]);
 });
-document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+document.querySelectorAll('.tabs button[data-f]').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button[data-f]').forEach((x) => x.classList.toggle('on', x === b));
   state.filter = b.dataset.f;
   renderThreads(); // no API call: tabs filter the already-loaded threads
 }));
@@ -479,10 +551,10 @@ function renderMsgs() {
     const me = isMine(e);
     if (e._camp) {
       const label = ['You', campaignName(e.campaign_id) || 'Campaign', e.step ? 'Step ' + e.step : '', when(e.timestamp_created)].filter(Boolean).join(' · ');
-      return `<div class="msg me camp"><div class="meta">${esc(label)}</div>${e.subject ? `<div class="msubj">${esc(e.subject)}</div>` : ''}${autolink(cleanBody(e))}</div>`;
+      return `<div class="msg me camp"><div class="meta">${esc(label)}</div>${e.subject ? `<div class="msubj">${esc(e.subject)}</div>` : ''}${bodyHtml(e)}</div>`;
     }
     const meta = `<div class="meta">${esc(me ? 'You' : nameOf(e.from_address_json, e.from_address_email))} · ${esc(when(e.timestamp_created))}</div>`;
-    return `<div class="msg ${me ? 'me' : ''}">${meta}${e._html || autolink(cleanBody(e))}</div>`;
+    return `<div class="msg ${me ? 'me' : ''}">${meta}${e._html || bodyHtml(e)}</div>`;
   }).join('');
   const sc = box.parentElement; sc.scrollTop = sc.scrollHeight;
 }

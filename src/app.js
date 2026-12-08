@@ -67,22 +67,24 @@ async function plusvibe(ws, env, method, apiPath, { query = {}, body } = {}) {
   return json(res.status, data);
 }
 
-// ---------- saved replies (templates + Calendly links), shared by every device ----------
-// Shape: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
-// client '' = all clients (for Calendly: the default link).
-// `store` is { get(): string|null, put(string) }: Cloudflare KV.
+// ---------- saved settings, shared by every device ----------
+// One KV blob: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }],
+//   hidden: { threadId: latest message time }, followups: { threadId: { due, at, thread } }, ai: { [client]: instructions } }
+// client '' = all clients. `store` is { get(): string|null, put(string) }: Cloudflare KV.
 const normClient = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 const str = (v, max) => String(v ?? '').slice(0, max);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const readJson = (request) => request.json().then(obj, () => ({}));
 
 async function readReplies(store) {
-  let d = null;
-  try { d = JSON.parse((await store.get()) || 'null'); } catch {}
+  let d = {};
+  try { d = obj(JSON.parse((await store.get()) || '{}')); } catch {}
   return {
-    calendly: d && typeof d.calendly === 'object' && d.calendly ? d.calendly : {},
-    templates: d && Array.isArray(d.templates) ? d.templates : [],
-    hidden: d && typeof d.hidden === 'object' && d.hidden ? d.hidden : {}, // { threadId: latest message time }
-    followups: d && typeof d.followups === 'object' && d.followups ? d.followups : {}, // { threadId: { due, at, thread } }
-    ai: d && typeof d.ai === 'object' && d.ai ? d.ai : {}, // { [client]: instructions for AI drafts }
+    calendly: obj(d.calendly),
+    templates: Array.isArray(d.templates) ? d.templates : [],
+    hidden: obj(d.hidden),
+    followups: obj(d.followups),
+    ai: obj(d.ai),
   };
 }
 
@@ -93,29 +95,12 @@ async function changeReplies(store, fn) {
   return json(200, d);
 }
 
-function addTemplate(d, t) {
-  const tpl = {
-    id: str(t.id, 40) || Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    client: normClient(str(t.client, 100)), name: str(t.name, 200), body: str(t.body, 20000),
-  };
-  if (!tpl.body.trim()) return;
-  const i = d.templates.findIndex((x) => x.id === tpl.id);
-  if (i >= 0) d.templates[i] = tpl; else d.templates.push(tpl);
-}
-
 // Any web link works (Calendly, Cal.com, your own site...), it just has to be a real http(s) URL.
 const badUrl = (url) => { if (!url) return false; try { return !/^https?:$/.test(new URL(url).protocol); } catch { return true; } };
-function setCalendly(d, client, c) {
-  const key = normClient(str(client, 100));
-  const url = str(c && c.url, 2000).trim();
-  if (badUrl(url)) return;
-  if (url) d.calendly[key] = { url, text: str(c.text, 200).trim() };
-  else delete d.calendly[key];
-}
 
 async function handleReplies(request, method, p, store) {
   if (!store) return json(500, { message: 'Saving replies is not set up on the server (see README).' });
-  const body = async () => { try { return await request.json(); } catch { return {}; } };
+  const body = () => readJson(request);
 
   // GET /api/replies -> everything
   if (method === 'GET' && p === '/api/replies') return json(200, await readReplies(store));
@@ -123,8 +108,15 @@ async function handleReplies(request, method, p, store) {
   // POST /api/templates { id?, client, name, body } -> add, or update when id exists
   if (method === 'POST' && p === '/api/templates') {
     const t = await body();
-    if (!str(t.body, 20000).trim()) return json(400, { message: 'Write the message first' });
-    return changeReplies(store, (d) => addTemplate(d, t));
+    const tpl = {
+      id: str(t.id, 40) || Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      client: normClient(str(t.client, 100)), name: str(t.name, 200), body: str(t.body, 20000),
+    };
+    if (!tpl.body.trim()) return json(400, { message: 'Write the message first' });
+    return changeReplies(store, (d) => {
+      const i = d.templates.findIndex((x) => x.id === tpl.id);
+      if (i >= 0) d.templates[i] = tpl; else d.templates.push(tpl);
+    });
   }
 
   // DELETE /api/templates/:id
@@ -134,8 +126,9 @@ async function handleReplies(request, method, p, store) {
   // PUT /api/calendly { client, url, text } -> empty url removes the link
   if (method === 'PUT' && p === '/api/calendly') {
     const b = await body();
-    if (badUrl(str(b.url, 2000).trim())) return json(400, { message: 'That is not a valid link. It should look like https://...' });
-    return changeReplies(store, (d) => setCalendly(d, b.client, b));
+    const key = normClient(str(b.client, 100)), url = str(b.url, 2000).trim();
+    if (badUrl(url)) return json(400, { message: 'That is not a valid link. It should look like https://...' });
+    return changeReplies(store, (d) => { if (url) d.calendly[key] = { url, text: str(b.text, 200).trim() }; else delete d.calendly[key]; });
   }
 
   // PUT /api/ai { client, text } -> the AI draft instructions for a client ('' = all clients); empty text removes them
@@ -163,8 +156,7 @@ async function handleReplies(request, method, p, store) {
     const id = str(b.id, 100);
     const due = str(b.due, 10);
     if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return json(400, { message: 'Pick a date' });
-    const t = b.thread && typeof b.thread === 'object' ? b.thread : {};
-    const lm = t.latest_message || {};
+    const t = obj(b.thread), lm = obj(t.latest_message);
     const thread = {
       thread_id: id, lead: str(t.lead, 300), campaign_id: str(t.campaign_id, 100), _ws: str(t._ws, 100),
       eaccount: str(t.eaccount, 300), label: str(t.label, 100),
@@ -188,8 +180,7 @@ const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 // The draft may contain {calendly} and {first_name}; the phone fills those in, like in a template.
 async function draftReply(request, env, store) {
   if (!env.AI) return json(500, { message: 'AI is not set up on the server (see README).' });
-  let b;
-  try { b = await request.json(); } catch { return json(400, { message: 'Invalid JSON' }); }
+  const b = await readJson(request);
   const client = normClient(str(b.client, 100));
   const d = store ? await readReplies(store) : { templates: [], calendly: {}, ai: {} };
 
@@ -351,7 +342,7 @@ export async function handleApi(request, env, ip, store) {
     // POST /api/label { email, campaign_id, label } -> set the lead's label ('' removes it).
     // Subsequences in PlusVibe that start on a label then pick the lead up.
     if (method === 'POST' && p === '/api/label') {
-      const b = await request.json().catch(() => ({}));
+      const b = await readJson(request);
       if (!b.email) return json(400, { message: 'Missing email' });
       return plusvibe(ws, env, 'POST', '/lead/data/update', {
         body: { workspace_id: ws.id, campaign_id: b.campaign_id, email: b.email, variables: { label: b.label || '' } },
@@ -362,14 +353,11 @@ export async function handleApi(request, env, ip, store) {
 
     // POST /api/reply { reply_to_id, subject, from, to, body(html), cc? }
     if (method === 'POST' && p === '/api/reply') {
-      let b;
-      try { b = await request.json(); } catch { return json(400, { message: 'Invalid JSON' }); }
-      for (const k of ['reply_to_id', 'subject', 'from', 'to', 'body']) {
-        if (!b[k]) return json(400, { message: `Missing ${k}` });
-      }
-      const body = { reply_to_id: b.reply_to_id, subject: b.subject, from: b.from, to: b.to, body: b.body };
-      if (b.cc) body.cc = b.cc;
-      return plusvibe(ws, env, 'POST', '/unibox/emails/reply', { body });
+      const b = await readJson(request);
+      const missing = ['reply_to_id', 'subject', 'from', 'to', 'body'].find((k) => !b[k]);
+      if (missing) return json(400, { message: `Missing ${missing}` });
+      const { reply_to_id, subject, from, to, body, cc } = b;
+      return plusvibe(ws, env, 'POST', '/unibox/emails/reply', { body: { reply_to_id, subject, from, to, body, ...(cc ? { cc } : {}) } });
     }
 
     return json(404, { message: 'Not found' });

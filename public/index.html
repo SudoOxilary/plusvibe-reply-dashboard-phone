@@ -11,9 +11,9 @@
 <link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
 <title>Unibox</title>
 <style>
-  :root { --bg:#fff; --fg:#111; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --me:#eff6ff; --them:#f3f4f6; }
+  :root { --bg:#fff; --fg:#111; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --me:#eff6ff; --them:#f3f4f6; --ph:#9ca3af; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0b0b0c; --fg:#f3f4f6; --muted:#9ca3af; --line:#26272b; --accent:#60a5fa; --me:#172033; --them:#1a1b1e; }
+    :root { --bg:#0b0b0c; --fg:#f3f4f6; --muted:#9ca3af; --line:#26272b; --accent:#60a5fa; --me:#172033; --them:#1a1b1e; --ph:#6b7280; }
   }
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
@@ -101,10 +101,10 @@
   .tpl .body { color:var(--muted); font-size:14px; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .field select, .field textarea { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
   .field textarea { min-height:140px; resize:vertical; }
-  ::placeholder { color:var(--muted); opacity:1; }
+  ::placeholder { color:var(--ph); opacity:1; }
   .aicard { width:100%; text-align:left; padding:12px; border-radius:10px; border:1px solid var(--line);
     white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:6; -webkit-box-orient:vertical; overflow:hidden; }
-  .aicard.blank { color:var(--muted); }
+  .aicard.blank { color:var(--ph); }
   #aiText { flex:1; width:100%; border:0; padding:14px; padding-bottom:max(14px, env(safe-area-inset-bottom)); resize:none; background:var(--bg); color:var(--fg);
     font:inherit; outline:none; }
   .section { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:18px 14px 0; }
@@ -418,7 +418,7 @@ function clientOf(id) {
 function allClients() {
   const set = new Set();
   for (const id of state.campaigns.keys()) { const c = clientOf(id); if (c) set.add(c); }
-  for (const t of templates()) if (t.client) set.add(normClient(t.client));
+  for (const t of saved.templates) if (t.client) set.add(t.client);
   for (const k of Object.keys(saved.calendly)) if (k) set.add(k);
   return [...set].sort();
 }
@@ -429,6 +429,7 @@ function allClients() {
 // (usually 1 request per workspace). A full reload only happens when the copy is over 2h old.
 // New messages are checked for on open, when the app comes back to the front, and every minute while it's open.
 const WINDOW_DAYS = 7, FULL_RELOAD_AFTER = 2 * 3600e3, AUTO_CHECK_EVERY = 60e3;
+const saveThreads = () => localStorage.setItem('threads:all', JSON.stringify(state.threads));
 const lt = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
 async function loadThreads(more = false) {
   const box = $('#threads');
@@ -484,7 +485,7 @@ async function loadThreads(more = false) {
       if (!cursor) break;
     }
     if (!more) {
-      localStorage.setItem('threads:all', JSON.stringify(state.threads));
+      saveThreads();
       if (!incremental) localStorage.setItem('threadsAt', String(Date.now())); // last full load
       if (state.cursor) localStorage.setItem('threadsCursor', state.cursor); else localStorage.removeItem('threadsCursor');
     }
@@ -511,6 +512,7 @@ setInterval(autoCheck, AUTO_CHECK_EVERY);
 document.addEventListener('visibilitychange', autoCheck);
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
 const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
+const inClient = (t) => !state.client || threadClient(t) === state.client;
 // PlusVibe labels every thread; out-of-office and auto-replies are hidden unless toggled on.
 const AUTO_LABELS = new Set(['OUT_OF_OFFICE', 'AUTOMATIC_REPLY']);
 // "NOT_INTERESTED" -> "Not interested"; WARM_FUP is PlusVibe's "warm follow-up".
@@ -550,14 +552,14 @@ const inTabNormal = (t) => (state.showHidden || !isHidden(t)) && inTabRaw(t) && 
 // Due follow-ups show in every tab; waiting ones only in the follow-ups list.
 const inTab = (t) => state.showFu ? isWaiting(t) : isDue(t) || (!isWaiting(t) && inTabNormal(t));
 function renderNiBtn() {
-  const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (!state.client || threadClient(t) === state.client)).length;
+  const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && inClient(t)).length;
   const b = $('#niBtn');
   b.textContent = state.showNI ? 'Hide not interested' : n ? `Show not interested (${n})` : '';
   b.classList.toggle('off', state.showNI);
-  const h = state.threads.filter((t) => isHidden(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
+  const h = state.threads.filter((t) => isHidden(t) && inTabRaw(t) && inClient(t)).length;
   $('#hiddenBtn').textContent = state.showHidden ? 'Hide hidden' : h ? `Show hidden (${h})` : '';
   $('#hiddenBtn').classList.toggle('off', !!state.showHidden);
-  const w = allThreads().filter((t) => isWaiting(t) && (!state.client || threadClient(t) === state.client)).length;
+  const w = allThreads().filter((t) => isWaiting(t) && inClient(t)).length;
   $('#fuListBtn').textContent = state.showFu ? 'Back to inbox' : w ? `Follow-ups (${w})` : '';
   $('#fuListBtn').classList.toggle('off', !!state.showFu);
 }
@@ -588,7 +590,7 @@ $('#clients').addEventListener('click', (ev) => {
   renderThreads();
 });
 function autoToggle() {
-  const n = state.threads.filter((t) => isAuto(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
+  const n = state.threads.filter((t) => isAuto(t) && inTabRaw(t) && inClient(t)).length;
   if (!n) return '';
   return `<div class="more"><button id="autoBtn">${state.showAuto ? 'Hide' : 'Show'} ${n} out-of-office / auto ${n === 1 ? 'reply' : 'replies'}</button></div>`;
 }
@@ -597,7 +599,7 @@ function renderThreads() {
   renderClients(); renderNiBtn();
   // One fetch ("all") serves every tab; the tabs just filter it here.
   // Due follow-ups go first; the follow-ups list is soonest first.
-  const shown = allThreads().filter((t) => inTab(t) && (!state.client || threadClient(t) === state.client));
+  const shown = allThreads().filter((t) => inTab(t) && inClient(t));
   if (state.showFu) shown.sort((a, b) => followup(a).due.localeCompare(followup(b).due));
   else shown.sort((a, b) => isDue(b) - isDue(a) || lt(b) - lt(a));
   state.shown = shown;
@@ -669,9 +671,7 @@ async function openThread(t) {
   if (cachedEmails) {
     state.emails = cachedEmails;
     renderMsgs();
-  }
-  try {
-    if (cachedEmails) throw 'cached';
+  } else try {
     // The thread only holds Unibox messages; the original outreach comes from the campaign emails.
     const [r, ce] = await Promise.all([
       api('/api/thread/' + encodeURIComponent(t.thread_id) + wsQ(t)),
@@ -688,12 +688,12 @@ async function openThread(t) {
     renderMsgs();
     putConvo(t, state.emails);
   } catch (e) {
-    if (e !== 'cached') { $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return;
   }
   if (t.is_unread) {
     api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read' + wsQ(t), { method: 'POST' }).catch(() => {});
     t.is_unread = false;
-    localStorage.setItem('threads:all', JSON.stringify(state.threads));
+    saveThreads();
   }
 }
 $('#hideBtn').onclick = async () => {
@@ -777,7 +777,7 @@ $('#labelSel').onchange = async () => {
   try {
     await api('/api/label' + wsQ(t), { method: 'POST', body: JSON.stringify({ email: t.lead, campaign_id: t.campaign_id, label }) });
     t.label = label;
-    localStorage.setItem('threads:all', JSON.stringify(state.threads));
+    saveThreads();
     renderThreadSub();
     toast('Label set ✓');
   } catch (e) {
@@ -806,18 +806,14 @@ function renderMsgs() {
     const meta = `<div class="meta">${esc(me ? 'You' : nameOf(e.from_address_json, e.from_address_email))} · ${esc(when(e.timestamp_created))}</div>`;
     return `<div class="msg ${me ? 'me' : ''}">${meta}${e._html || bodyHtml(e)}</div>`;
   }).join('');
-  const sc = box.parentElement; sc.scrollTop = sc.scrollHeight;
+  scrollMsgsToBottom();
 }
-function back() {
-  show('list'); renderThreads();
-}
-$('#backBtn').onclick = () => history.back();
 // Back from settings returns to the conversation if one was open there.
 window.addEventListener('popstate', () => {
   $('#tplSheet').classList.remove('on'); $('#fuSheet').classList.remove('on');
   if ($('#aiedit').classList.contains('on')) { show('settings'); renderTplSettings(); saveAi(true); return; }
   if ($('#settings').classList.contains('on') && state.current && history.state && history.state.v === 'thread') { show('thread'); return; }
-  if (!$('#list').classList.contains('on')) back();
+  if (!$('#list').classList.contains('on')) { show('list'); renderThreads(); }
 });
 
 // ---------- composer ----------
@@ -908,12 +904,11 @@ $('#sendBtn').onclick = async () => {
   }
 };
 
-// ---------- templates ----------
-// Saved on the server, shared by every device: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
-// client '' = all clients. A copy is kept on the device so it shows instantly and offline.
+// ---------- saved settings ----------
+// Saved on the server and shared by every device (shape: see readReplies in src/app.js).
+// A copy is kept on the device so it shows instantly and offline.
 let saved = { calendly: {}, templates: [], hidden: {}, followups: {}, ai: {} };
 try { saved = { ...saved, ...JSON.parse(localStorage.getItem('replies') || '{}') }; } catch {}
-const templates = () => saved.templates;
 function applyReplies(d) {
   saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {}, followups: d.followups || {}, ai: d.ai || {} };
   renderThreads();
@@ -939,7 +934,7 @@ function fillTemplate(body) {
 
 $('#tplBtn').onclick = () => {
   const client = currentClient();
-  const list = templates().filter((t) => !t.client || normClient(t.client) === client);
+  const list = saved.templates.filter((t) => !t.client || t.client === client);
   const sheet = $('#tplSheetBody');
   sheet.innerHTML = `<h3>Templates${client ? ' · ' + esc(client) : ''}</h3>` +
     (list.length ? list.map((t) => `<button class="row" data-id="${esc(t.id)}">
@@ -952,12 +947,12 @@ $('#tplBtn').onclick = () => {
 $('#tplSheet').addEventListener('click', (ev) => {
   if (ev.target.id === 'tplManage') {
     $('#tplSheet').classList.remove('on');
-    openSettings(state.current ? clientOf(state.current.campaign_id) : '');
+    openSettings(currentClient());
     return;
   }
   const row = ev.target.closest('.row');
   if (row) {
-    const t = templates().find((x) => x.id === row.dataset.id);
+    const t = saved.templates.find((x) => x.id === row.dataset.id);
     if (t) {
       if (/\{calendly\}/i.test(t.body) && !calSnippet()) toast('Tip: add your Calendly link in Settings');
       insertText(fillTemplate(t.body));
@@ -1013,7 +1008,7 @@ function renderTplSettings(cur = $('#tplClient').value) {
   $('#clientsHint').textContent = clients.length ? ''
     : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr
     : state.campaignsLoaded ? 'No clients found. Put a [tag] in your campaign names.' : 'Loading clients…';
-  const list = templates().filter((t) => normClient(t.client) === sel.value);
+  const list = saved.templates.filter((t) => (t.client || '') === sel.value);
   $('#tplList').innerHTML = list.length ? list.map((t) => `<div class="tpl" data-id="${esc(t.id)}">
       <div class="top"><span class="name">${esc(t.name || 'Untitled')}</span>
         <button class="icon-btn" data-act="edit">Edit</button><button class="icon-btn" data-act="del">Delete</button></div>
@@ -1034,7 +1029,7 @@ $('#tplCancel').onclick = closeTplForm;
 $('#tplSave').onclick = async () => {
   const name = $('#tplName').value.trim(), body = $('#tplBody').value.trim();
   if (!body) { toast('Write the message first'); return; }
-  const existing = templates().find((t) => t.id === editingTpl);
+  const existing = saved.templates.find((t) => t.id === editingTpl);
   const btn = $('#tplSave'); btn.disabled = true;
   try {
     const d = await api('/api/templates', { method: 'POST', body: JSON.stringify({ ...(existing || { client: $('#tplClient').value }), name, body }) });
@@ -1046,7 +1041,7 @@ $('#tplList').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button[data-act]');
   if (!btn) return;
   const id = btn.closest('.tpl').dataset.id;
-  const t = templates().find((x) => x.id === id);
+  const t = saved.templates.find((x) => x.id === id);
   if (!t) return;
   if (btn.dataset.act === 'edit') openTplForm(t);
   else if (confirm(`Delete "${t.name || 'Untitled'}"?`)) {
@@ -1069,12 +1064,10 @@ async function saveCalendly() {
   const client = $('#tplClient').value, url = $('#calUrl').value.trim(), text = $('#calText').value.trim();
   const cur = saved.calendly[client];
   if (url === (cur ? cur.url : '') && text === (cur ? cur.text : '')) return;
-  let ok = !url; try { ok = ok || /^https?:$/.test(new URL(url).protocol); } catch {}
-  if (!ok) { toast('Not a valid link. It should look like https://...'); return; }
   try { applyReplies(await api('/api/calendly', { method: 'PUT', body: JSON.stringify({ client, url, text }) })); renderTplSettings(); toast(url ? 'Link saved ✓' : 'Link removed'); }
   catch (e) { toast('Not saved: ' + e.message); }
 }
-$('#calUrl').onchange = saveCalendly;
+$('#calUrl').onchange = $('#calText').onchange = saveCalendly;
 // AI instructions open in their own full-screen editor. Saved with Save or when you go back.
 let aiClient = '';
 $('#aiCard').onclick = () => {
@@ -1091,9 +1084,7 @@ async function saveAi(quiet) {
   catch (e) { toast('Not saved: ' + e.message); }
 }
 $('#aiSave').onclick = () => saveAi(false);
-$('#aiBack').onclick = () => history.back();
-$('#calText').onchange = saveCalendly;
-$('#settingsBack').onclick = () => history.back();
+['#backBtn', '#settingsBack', '#aiBack'].forEach((id) => { $(id).onclick = () => history.back(); });
 $('#logoutBtn').onclick = () => { store.pw = ''; location.reload(); };
 
 // ---------- login ----------

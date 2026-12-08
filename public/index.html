@@ -124,7 +124,6 @@
   </header>
   <div class="tabs">
     <button data-f="received" class="on">Needs reply</button>
-    <button data-f="unread">Unread</button>
     <button data-f="all">All</button>
     <button class="ni" id="niBtn"></button>
     <button class="ni" id="hiddenBtn"></button>
@@ -494,7 +493,8 @@ const labelText = (l) => l === 'WARM_FUP' ? 'Warm follow-up' : String(l).replace
 const labelBadge = (t) => t.label ? `<span class="lbl ${esc(String(t.label).toUpperCase())}">${esc(labelText(t.label))}</span>` : '';
 const isAuto = (t) => AUTO_LABELS.has(String(t.label || '').toUpperCase());
 state.showAuto = localStorage.getItem('showAuto') === '1';
-const inTabRaw = (t) => state.filter === 'unread' ? t.is_unread : state.filter === 'received' ? (t.latest_message || {}).type === 'received' : true;
+// "Needs reply": the last message is theirs. "All": every thread.
+const inTabRaw = (t) => state.filter === 'all' || (t.latest_message || {}).type === 'received';
 // "Not interested" replies are hidden by default; the button next to the tabs shows them.
 const isNotInterested = (t) => String(t.label || '').toUpperCase() === 'NOT_INTERESTED';
 state.showNI = localStorage.getItem('showNI') === '1';

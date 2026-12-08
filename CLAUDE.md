@@ -12,6 +12,12 @@ There is no build step, test suite or linter.
 - Syntax check: `node --check src/app.js`. The frontend JS is inline, so extract the `<script>` block from `public/index.html` to a temp file and `node --check` that.
 - Backend test without deploying: `src/app.js` uses only web-standard APIs, so a Node script can `import { handleApi }` and call it with a `new Request(...)` (header `x-app-password`), a fake `env` (`PLUSVIBE_*`, `APP_PASSWORD`, `AI: { run }`) and a fake store `{ get, put }`.
 
+## UI rules
+Keep the UI as simple as possible: no extra features, labels or overlays unless asked. Reuse the existing styles instead of adding new ones:
+- Inputs and input-like boxes: 16px text, `padding:12px`, `border-radius:10px`, `1px solid var(--line)`.
+- All grey text (placeholders, hints, empty states) uses `var(--muted)`, the global `::placeholder` rule, or `.hint` (13px).
+- Headers are a fixed 56px (plus the safe area) with everything vertically centered. Don't add per-screen header padding.
+
 ## Architecture
 - `src/worker.js` sends `/api/*` to `handleApi` in `src/app.js` (`run_worker_first` in `wrangler.toml`). Everything else is a static file from `public/`.
 - `public/index.html` is the whole frontend: CSS, markup and vanilla JS in one file, with no framework or bundler. It has four screens (`#login`, `#list`, `#thread`, `#settings`), switched by `show(id)`, with `history.pushState` for the back button.

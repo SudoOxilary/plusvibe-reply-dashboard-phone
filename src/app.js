@@ -81,6 +81,7 @@ async function readReplies(store) {
   return {
     calendly: d && typeof d.calendly === 'object' && d.calendly ? d.calendly : {},
     templates: d && Array.isArray(d.templates) ? d.templates : [],
+    hidden: d && typeof d.hidden === 'object' && d.hidden ? d.hidden : {}, // { threadId: latest message time }
   };
 }
 
@@ -134,6 +135,16 @@ async function handleReplies(request, method, p, store) {
     const b = await body();
     if (badUrl(str(b.url, 2000).trim())) return json(400, { message: 'That is not a valid link. It should look like https://...' });
     return changeReplies(store, (d) => setCalendly(d, b.client, b));
+  }
+
+  // PUT /api/hidden { id, at } -> hide a thread until a message newer than `at` arrives; no `at` unhides.
+  // Entries older than 14 days are dropped (the inbox only loads 7), so the list never piles up.
+  if (method === 'PUT' && p === '/api/hidden') {
+    const b = await body();
+    return changeReplies(store, (d) => {
+      if (b.at) d.hidden[str(b.id, 100)] = str(b.at, 40); else delete d.hidden[str(b.id, 100)];
+      for (const [k, at] of Object.entries(d.hidden)) if (!(Date.parse(at) > Date.now() - 14 * 86400e3)) delete d.hidden[k];
+    });
   }
 
   // POST /api/replies/import { templates, calendly } -> one-time upload of what a device had saved locally.
@@ -207,7 +218,7 @@ export async function handleApi(request, env, ip, store) {
         ...(failed ? { warning: 'One workspace could not be loaded: ' + ((await failed.res.json()).message || failed.res.status) } : {}) });
     }
 
-    if (/^\/api\/(replies|templates|calendly)(\/|$)/.test(p)) {
+    if (/^\/api\/(replies|templates|calendly|hidden)(\/|$)/.test(p)) {
       const res = await handleReplies(request, method, p, store);
       if (res) return res;
     }

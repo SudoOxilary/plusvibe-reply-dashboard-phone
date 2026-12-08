@@ -132,6 +132,7 @@
   <header>
     <button class="icon-btn" id="backBtn">‹ Back</button>
     <div class="titles"><h1 id="threadTitle"></h1><div class="sub" id="threadSub"></div></div>
+    <button class="icon-btn" id="hideBtn">Hide</button>
   </header>
   <div class="scroll"><div class="msgs" id="msgs"></div></div>
   <div class="composer">
@@ -427,7 +428,8 @@ const inTabRaw = (t) => state.filter === 'unread' ? t.is_unread : state.filter =
 // "Not interested" replies are hidden by default; the button next to the tabs shows them.
 const isNotInterested = (t) => String(t.label || '').toUpperCase() === 'NOT_INTERESTED';
 state.showNI = localStorage.getItem('showNI') === '1';
-const inTab = (t) => inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
+const isHidden = (t) => saved.hidden[t.thread_id] === (t.latest_message || {}).timestamp;
+const inTab = (t) => !isHidden(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
 function renderNiBtn() {
   const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (!state.client || threadClient(t) === state.client)).length;
   const b = $('#niBtn');
@@ -536,6 +538,14 @@ async function openThread(t) {
     $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
+$('#hideBtn').onclick = async () => {
+  const t = state.current;
+  if (!t || !confirm('Hide this thread? It comes back if they reply again.')) return;
+  try {
+    applyReplies(await api('/api/hidden', { method: 'PUT', body: JSON.stringify({ id: t.thread_id, at: (t.latest_message || {}).timestamp }) }));
+    history.back();
+  } catch (e) { toast(e.message); }
+};
 function renderThreadSub() {
   const t = state.current;
   $('#threadSub').innerHTML = (t && t.label ? labelBadge(t) : '') + esc((t && campaignName(t.campaign_id)) || '');
@@ -651,11 +661,12 @@ $('#sendBtn').onclick = async () => {
 // ---------- templates ----------
 // Saved on the server, shared by every device: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
 // client '' = all clients. A copy is kept on the device so it shows instantly and offline.
-let saved = { calendly: {}, templates: [] };
+let saved = { calendly: {}, templates: [], hidden: {} };
 try { saved = { ...saved, ...JSON.parse(localStorage.getItem('replies') || '{}') }; } catch {}
 const templates = () => saved.templates;
 function applyReplies(d) {
-  saved = { calendly: d.calendly || {}, templates: d.templates || [] };
+  saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {} };
+  renderThreads();
   localStorage.setItem('replies', JSON.stringify(saved));
   if ($('#settings').classList.contains('on') && $('#tplForm').hidden && document.activeElement?.tagName !== 'INPUT') renderTplSettings();
 }

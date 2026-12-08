@@ -230,8 +230,10 @@ async function draftReply(request, env, store) {
   }
   let draft = String((r && (r.response ?? (r.choices && r.choices[0] && r.choices[0].message.content))) || '').trim();
   draft = draft.replace(/^(here('s| is)[^\n]*:|subject:[^\n]*)\s*/i, '').replace(/^"([\s\S]*)"$/, '$1')
-    // No invisible-only lines or double blank lines: \s covers every kind of space, plus zero-width ones.
-    .replace(/\r\n?/g, '\n').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/[^\S\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+    // Every kind of line break becomes \n; every line loses its trailing whitespace (any Unicode space) and
+    // invisible formatting characters (\p{Cf}: zero-width spaces, BOMs...), so a line that only looked empty is
+    // empty; then never more than one blank line in a row.
+    .replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n').replace(/(?:[^\S\n]|\p{Cf})+$/gmu, '').replace(/\n{3,}/g, '\n\n').trim();
   if (!draft) return json(502, { message: 'The AI returned nothing. Try again.' });
   return json(200, { draft });
 }

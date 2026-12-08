@@ -100,17 +100,11 @@
   .tpl .body { color:var(--muted); font-size:14px; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .field select, .field textarea { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
   .field textarea { min-height:140px; resize:vertical; }
-  .aicard { display:block; width:100%; text-align:left; padding:12px; border-radius:10px; border:1px solid var(--line); max-height:200px; overflow:hidden; position:relative; }
-  .aicard::after { content:"Tap to edit"; position:absolute; right:8px; bottom:8px; font-size:12px; color:var(--accent); background:var(--bg); padding:2px 8px; border-radius:999px; border:1px solid var(--line); }
-  .aicard.blank { color:var(--muted); }
-  .md { word-wrap:break-word; overflow-wrap:anywhere; }
-  .md > :first-child { margin-top:0; } .md > :last-child { margin-bottom:0; }
-  .md h1, .md h2, .md h3 { font-size:16px; margin:14px 0 6px; } .md h1 { font-size:18px; }
-  .md p, .md ul, .md ol { margin:0 0 8px; } .md ul, .md ol { padding-left:22px; }
-  .md code { background:var(--them); padding:1px 4px; border-radius:4px; font-size:14px; }
+  .aicard { width:100%; text-align:left; padding:10px 12px; border-radius:10px; border:1px solid var(--line); font-size:14px;
+    white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:6; -webkit-box-orient:vertical; overflow:hidden; }
+  .aicard.blank { color:var(--muted); opacity:.6; }
   #aiText { flex:1; width:100%; border:0; padding:14px; padding-bottom:max(14px, env(safe-area-inset-bottom)); resize:none; background:var(--bg); color:var(--fg);
-    font:15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; outline:none; }
-  #aiView { flex:1; padding:14px; }
+    font:inherit; outline:none; }
   .section { font-size:13px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:18px 14px 0; }
 </style>
 </head>
@@ -194,7 +188,7 @@
   <div class="section">AI drafts</div>
   <div class="field">
     <label id="aiLabel">Instructions</label>
-    <button class="aicard md" id="aiCard"></button>
+    <button class="aicard" id="aiCard"></button>
     <div class="hint" id="aiHint" style="margin-top:6px"></div>
   </div>
 
@@ -228,11 +222,9 @@
   <header>
     <button class="icon-btn" id="aiBack">‹ Back</button>
     <div class="titles"><h1>AI instructions</h1><div class="sub" id="aiSub"></div></div>
-    <button class="icon-btn" id="aiMode">Preview</button>
     <button class="icon-btn" id="aiSave">Save</button>
   </header>
-  <textarea id="aiText" placeholder="# Offer&#10;What we sell, prices, who it's for.&#10;&#10;# Push for&#10;- Booking a call&#10;&#10;# Never say&#10;- …&#10;&#10;# Sign-off&#10;Cheers, Sam"></textarea>
-  <div class="scroll md" id="aiView" hidden></div>
+  <textarea id="aiText" placeholder="What we offer, prices, who it's for, what to push for, how to sign off, things never to say…"></textarea>
 </section>
 
 <!-- Template picker -->
@@ -289,26 +281,6 @@ async function api(path, opts = {}) {
 }
 
 // ---------- text helpers ----------
-// Small Markdown renderer for the AI instructions: # headings, - / 1. lists, **bold**, *italic*, `code`, paragraphs.
-function mdHtml(src) {
-  const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
-  let html = '', list = '', para = [];
-  const flush = () => { if (para.length) html += '<p>' + para.map(inline).join('<br>') + '</p>'; para = []; if (list) { html += '</' + list + '>'; list = ''; } };
-  for (const line of String(src).split('\n')) {
-    let m;
-    if (!line.trim()) { flush(); continue; }
-    if ((m = line.match(/^(#{1,3})\s+(.*)/))) { flush(); html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; continue; }
-    if ((m = line.match(/^\s*(?:([-*+])|\d+[.)])\s+(.*)/))) {
-      const kind = m[1] ? 'ul' : 'ol';
-      if (para.length || list !== kind) { flush(); html += '<' + kind + '>'; list = kind; }
-      html += '<li>' + inline(m[2]) + '</li>'; continue;
-    }
-    if (list) flush();
-    para.push(line);
-  }
-  flush();
-  return html;
-}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const URL_RE = /\bhttps?:\/\/[^\s<>"')\]\uE000]+[^\s<>"')\].,;:!?\uE000]/g;
 
@@ -1031,7 +1003,7 @@ function renderTplSettings(cur = $('#tplClient').value) {
     : 'Any link works (Calendly, Cal.com, your site). Used for any client without its own link. If link text is set, the link shows as that text.';
   const ai = saved.ai[sel.value] || '';
   $('#aiCard').classList.toggle('blank', !ai);
-  $('#aiCard').innerHTML = ai ? mdHtml(ai) : 'What we offer, prices, who it\'s for, what to push for, how to sign off, things never to say…';
+  $('#aiCard').textContent = ai || 'Tap to write: what we offer, prices, how to sign off…';
   $('#aiLabel').textContent = sel.value ? 'Instructions for ' + sel.value : 'Instructions for all clients';
   $('#aiHint').textContent = sel.value
     ? 'Used for ' + sel.value + ' drafts, together with the "All clients" instructions. The templates below are also given to the AI as examples.'
@@ -1101,22 +1073,15 @@ async function saveCalendly() {
   catch (e) { toast('Not saved: ' + e.message); }
 }
 $('#calUrl').onchange = saveCalendly;
-// AI instructions open in their own full-screen editor (Markdown). Saved with Save or when you go back.
+// AI instructions open in their own full-screen editor. Saved with Save or when you go back.
 let aiClient = '';
-function aiShowMode(preview) {
-  $('#aiText').hidden = preview; $('#aiView').hidden = !preview;
-  $('#aiMode').textContent = preview ? 'Edit' : 'Preview';
-  if (preview) $('#aiView').innerHTML = $('#aiText').value.trim() ? mdHtml($('#aiText').value) : '<div class="empty">Nothing written yet.</div>';
-}
 $('#aiCard').onclick = () => {
   aiClient = $('#tplClient').value;
   $('#aiSub').textContent = aiClient || 'All clients';
   $('#aiText').value = saved.ai[aiClient] || '';
-  aiShowMode(false);
   show('aiedit'); history.pushState({ v: 'aiedit' }, '');
   if (!$('#aiText').value) $('#aiText').focus();
 };
-$('#aiMode').onclick = () => aiShowMode($('#aiView').hidden);
 async function saveAi(quiet) {
   const client = aiClient, text = $('#aiText').value.trim();
   if (text === (saved.ai[client] || '')) { if (!quiet) toast('No changes'); return; }

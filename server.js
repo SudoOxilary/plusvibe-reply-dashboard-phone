@@ -15,6 +15,8 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/manifest.json': ['manifest.json', 'application/manifest+json'],
+  '/favicon.png': ['favicon.png', 'image/png'],
+  '/icon-256.png': ['icon-256.png', 'image/png'],
 };
 const PORT = Number(process.env.PORT) || 3000;
 

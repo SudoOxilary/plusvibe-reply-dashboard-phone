@@ -646,6 +646,7 @@ async function openThread(t) {
   $('#reply').value = localStorage.getItem('draft:' + t.thread_id) || '';
   renderPreview();
   show('thread');
+  autosize(); // the box had no size while the screen was hidden
   history.pushState({ v: 'thread' }, '');
   const cachedEmails = getConvo(t);
   if (cachedEmails) {
@@ -802,7 +803,14 @@ window.addEventListener('popstate', () => {
 });
 
 // ---------- composer ----------
+// The reply box grows with its text, up to the CSS max-height (40% of the screen), then scrolls.
+function autosize() {
+  const ta = $('#reply');
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 2 + 'px'; // + the 1px top and bottom border
+}
 function renderPreview() {
+  autosize();
   const v = $('#reply').value;
   $('#preview').innerHTML = /https?:\/\//.test(v) ? 'Preview: ' + toHtml(v) : '';
 }

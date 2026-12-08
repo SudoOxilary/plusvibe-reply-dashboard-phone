@@ -87,7 +87,6 @@
   .lbl.NOT_INTERESTED { background:#fee2e2; color:#991b1b; }
   .lbl.WARM_FUP { background:#fef3c7; color:#92400e; }
   .lbl.FU { background:#ede9fe; color:#5b21b6; }
-  .fu-quick { display:flex; gap:8px; flex-wrap:wrap; }
   .msg .msubj { font-weight:600; margin-bottom:4px; white-space:normal; }
   .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:flex-end; z-index:10; }
   .sheet-bg.on { display:flex; }
@@ -235,15 +234,7 @@
 <!-- Follow-up picker -->
 <div class="sheet-bg" id="fuSheet"><div class="sheet">
   <h3>Bring this back on…</h3>
-  <div class="field fu-quick">
-    <button class="chip" data-days="3">3 days</button>
-    <button class="chip" data-days="7">1 week</button>
-    <button class="chip" data-days="14">2 weeks</button>
-  </div>
-  <div class="field" style="padding-top:0">
-    <label for="fuDays">Or in this many days</label>
-    <input id="fuDays" type="number" min="1" inputmode="numeric" placeholder="e.g. 11">
-    <label for="fuDate" style="margin-top:10px">Or on this date</label>
+  <div class="field">
     <input id="fuDate" type="date" style="cursor:pointer">
     <div class="bar">
       <button class="chip" id="fuRemove">Remove follow-up</button>
@@ -713,16 +704,12 @@ function renderFuBtn() {
 }
 $('#fuBtn').onclick = () => {
   const f = state.current && followup(state.current);
-  $('#fuDays').value = '';
   $('#fuDate').value = f ? f.due : '';
   $('#fuDate').min = inDays(1);
   $('#fuRemove').hidden = !f;
   $('#fuRemove').textContent = f && f.due <= today() ? 'Done, remove it' : 'Remove follow-up';
   $('#fuSheet').classList.add('on');
 };
-// Typing days fills in the date, so you can see which day it lands on.
-$('#fuDays').addEventListener('input', () => { const n = parseInt($('#fuDays').value, 10); if (n > 0) $('#fuDate').value = inDays(n); });
-$('#fuDate').addEventListener('input', () => { $('#fuDays').value = ''; });
 // Tapping anywhere on the date box opens the calendar instead of typing.
 $('#fuDate').addEventListener('click', () => { try { $('#fuDate').showPicker(); } catch {} });
 async function setFollowup(due) {
@@ -738,8 +725,6 @@ async function setFollowup(due) {
 }
 $('#fuSheet').addEventListener('click', (ev) => {
   if (ev.target === ev.currentTarget) return $('#fuSheet').classList.remove('on');
-  const q = ev.target.closest('[data-days]');
-  if (q) return setFollowup(inDays(+q.dataset.days));
   if (ev.target.id === 'fuRemove') return setFollowup('');
   if (ev.target.id === 'fuSave') {
     const due = $('#fuDate').value;

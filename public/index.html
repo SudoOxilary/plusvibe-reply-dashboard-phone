@@ -61,7 +61,7 @@
   .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; align-items:center; }
   .bar .grow { flex:1; }
   .chip { padding:8px 12px; border-radius:999px; border:1px solid var(--line); font-size:14px; }
-  select.chip { background:transparent; color:inherit; max-width:40%; }
+  select.chip { background:transparent; color:inherit; width:150px; max-width:40%; } /* fixed: it would widen when the label list loads */
   select.chip option { background:var(--bg); }
   .send { padding:9px 20px; border-radius:999px; background:var(--accent); color:#fff; font-weight:600; }
   .send:disabled { opacity:.5; }

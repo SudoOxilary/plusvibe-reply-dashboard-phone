@@ -396,7 +396,7 @@ function clientOf(id) {
   const c = state.campaigns.get(id);
   if (!c) return '';
   const tag = (n) => { const m = (n || '').match(/\[([^\]]*\S[^\]]*)\]/); return m ? normClient(m[1]) : ''; };
-  return tag(c.name) || (c.parent_id && tag(campaignName(c.parent_id))) || normClient(c.name);
+  return tag(c.name) || (c.parent_id && tag(campaignName(c.parent_id))) || ''; // no tag: shown under "Other"
 }
 function allClients() {
   const set = new Set();

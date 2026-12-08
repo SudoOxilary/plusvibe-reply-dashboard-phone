@@ -57,7 +57,7 @@
   .composer { border-top:1px solid var(--line); padding:8px 10px; padding-bottom:max(8px, env(safe-area-inset-bottom)); }
   .composer textarea { width:100%; min-height:90px; max-height:40vh; resize:vertical; padding:10px; border-radius:10px;
     border:1px solid var(--line); background:var(--bg); color:var(--fg); font:inherit; }
-  .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; align-items:center; }
   .bar .grow { flex:1; }
   .chip { padding:8px 12px; border-radius:999px; border:1px solid var(--line); font-size:14px; }
   select.chip { background:transparent; color:inherit; max-width:40%; }
@@ -148,6 +148,7 @@
     <div class="bar">
       <button class="chip" id="calBtn">+ Calendly</button>
       <button class="chip" id="tplBtn">Templates</button>
+      <button class="chip" id="draftBtn">✨ Draft</button>
       <select class="chip" id="labelSel"></select>
       <span class="grow"></span>
       <button class="send" id="sendBtn">Send</button>
@@ -177,6 +178,13 @@
     <label for="calText" style="margin-top:10px">Link text (optional)</label>
     <input id="calText" type="text" placeholder="e.g. Grab a time here">
     <div class="hint" id="calHint" style="margin-top:6px"></div>
+  </div>
+
+  <div class="section">AI drafts</div>
+  <div class="field">
+    <label for="aiNotes" id="aiLabel">Instructions</label>
+    <textarea id="aiNotes" placeholder="What we offer, prices, who it's for, what to push for, how to sign off, things never to say…"></textarea>
+    <div class="hint" id="aiHint" style="margin-top:6px"></div>
   </div>
 
   <div class="section">Reply templates</div>
@@ -877,14 +885,14 @@ $('#sendBtn').onclick = async () => {
 // ---------- templates ----------
 // Saved on the server, shared by every device: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
 // client '' = all clients. A copy is kept on the device so it shows instantly and offline.
-let saved = { calendly: {}, templates: [], hidden: {}, followups: {} };
+let saved = { calendly: {}, templates: [], hidden: {}, followups: {}, ai: {} };
 try { saved = { ...saved, ...JSON.parse(localStorage.getItem('replies') || '{}') }; } catch {}
 const templates = () => saved.templates;
 function applyReplies(d) {
-  saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {}, followups: d.followups || {} };
+  saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {}, followups: d.followups || {}, ai: d.ai || {} };
   renderThreads();
   localStorage.setItem('replies', JSON.stringify(saved));
-  if ($('#settings').classList.contains('on') && $('#tplForm').hidden && document.activeElement?.tagName !== 'INPUT') renderTplSettings();
+  if ($('#settings').classList.contains('on') && $('#tplForm').hidden && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) renderTplSettings();
 }
 async function loadReplies() {
   try {
@@ -932,6 +940,30 @@ $('#tplSheet').addEventListener('click', (ev) => {
   if (row || ev.target === ev.currentTarget) $('#tplSheet').classList.remove('on');
 });
 
+// ---------- AI draft ----------
+function emailText(e) {
+  const d = document.createElement('div');
+  d.innerHTML = e._html || bodyHtml(e);
+  return d.textContent.trim();
+}
+$('#draftBtn').onclick = async () => {
+  const t = state.current;
+  if (!t || !state.emails.length) { toast('Wait for the messages to load'); return; }
+  if ($('#reply').value.trim() && !confirm('Replace what you wrote with an AI draft?')) return;
+  const btn = $('#draftBtn');
+  btn.disabled = true; btn.textContent = 'Drafting…';
+  try {
+    const messages = state.emails.map((e) => ({ me: isMine(e), when: e.timestamp_created, subject: e.subject || '', step: e.step || '', text: emailText(e).slice(0, 3000) }))
+      .filter((m) => m.text);
+    const d = await api('/api/draft', { method: 'POST', body: JSON.stringify({ client: currentClient(), campaign: campaignName(t.campaign_id), lead_name: leadFirstName(), messages }) });
+    if (state.current !== t) return;
+    const ta = $('#reply');
+    ta.value = fillTemplate(d.draft || '');
+    ta.dispatchEvent(new Event('input'));
+  } catch (e) { toast('No draft: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = '✨ Draft'; }
+};
+
 let editingTpl = null;
 function renderTplSettings(cur = $('#tplClient').value) {
   const sel = $('#tplClient');
@@ -945,6 +977,11 @@ function renderTplSettings(cur = $('#tplClient').value) {
   $('#calHint').textContent = sel.value
     ? (own ? 'Used in ' + sel.value + ' conversations.' : def ? 'Empty: ' + sel.value + ' uses the default link (' + def.url + ').' : 'Empty: no link for ' + sel.value + ' yet.')
     : 'Any link works (Calendly, Cal.com, your site). Used for any client without its own link. If link text is set, the link shows as that text.';
+  $('#aiNotes').value = saved.ai[sel.value] || '';
+  $('#aiLabel').textContent = sel.value ? 'Instructions for ' + sel.value : 'Instructions for all clients';
+  $('#aiHint').textContent = sel.value
+    ? 'Used for ' + sel.value + ' drafts, together with the "All clients" instructions. The templates below are also given to the AI as examples.'
+    : 'Used for every client\'s drafts. Add client-specific things (offer, price, audience) per client.';
   $('#clientsHint').textContent = clients.length ? ''
     : state.campaignsErr ? 'Couldn\'t load clients: ' + state.campaignsErr
     : state.campaignsLoaded ? 'No clients found. Put a [tag] in your campaign names.' : 'Loading clients…';
@@ -1010,6 +1047,12 @@ async function saveCalendly() {
   catch (e) { toast('Not saved: ' + e.message); }
 }
 $('#calUrl').onchange = saveCalendly;
+$('#aiNotes').onchange = async () => {
+  const client = $('#tplClient').value, text = $('#aiNotes').value.trim();
+  if (text === (saved.ai[client] || '')) return;
+  try { applyReplies(await api('/api/ai', { method: 'PUT', body: JSON.stringify({ client, text }) })); toast(text ? 'Instructions saved ✓' : 'Instructions removed'); }
+  catch (e) { toast('Not saved: ' + e.message); }
+};
 $('#calText').onchange = saveCalendly;
 $('#settingsBack').onclick = () => history.back();
 $('#logoutBtn').onclick = () => { store.pw = ''; location.reload(); };

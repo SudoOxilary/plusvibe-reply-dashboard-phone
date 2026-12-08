@@ -13,6 +13,10 @@ run_worker_first = ["/api/*"]
 binding = "REPLIES"
 id = "240a59329ad1469e814e5c81dbc41fce"
 
+# AI drafts (Cloudflare Workers AI). Free up to 10,000 neurons a day, about 100 drafts.
+[ai]
+binding = "AI"
+
 # Secrets are NOT stored here. Set them with:
 #   npx wrangler secret put PLUSVIBE_API_KEY
 #   npx wrangler secret put PLUSVIBE_WORKSPACE_ID

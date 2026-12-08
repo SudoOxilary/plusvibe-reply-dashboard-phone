@@ -82,6 +82,7 @@ async function readReplies(store) {
     templates: d && Array.isArray(d.templates) ? d.templates : [],
     hidden: d && typeof d.hidden === 'object' && d.hidden ? d.hidden : {}, // { threadId: latest message time }
     followups: d && typeof d.followups === 'object' && d.followups ? d.followups : {}, // { threadId: { due, at, thread } }
+    ai: d && typeof d.ai === 'object' && d.ai ? d.ai : {}, // { [client]: instructions for AI drafts }
   };
 }
 
@@ -137,6 +138,13 @@ async function handleReplies(request, method, p, store) {
     return changeReplies(store, (d) => setCalendly(d, b.client, b));
   }
 
+  // PUT /api/ai { client, text } -> the AI draft instructions for a client ('' = all clients); empty text removes them
+  if (method === 'PUT' && p === '/api/ai') {
+    const b = await body();
+    const key = normClient(str(b.client, 100)), text = str(b.text, 20000).trim();
+    return changeReplies(store, (d) => { if (text) d.ai[key] = text; else delete d.ai[key]; });
+  }
+
   // PUT /api/hidden { id, at } -> hide a thread until a message newer than `at` arrives; no `at` unhides.
   // Entries older than 14 days are dropped (the inbox only loads 7), so the list never piles up.
   if (method === 'PUT' && p === '/api/hidden') {
@@ -171,6 +179,68 @@ async function handleReplies(request, method, p, store) {
   }
 
   return null;
+}
+
+// ---------- AI drafts (Cloudflare Workers AI, free daily allowance) ----------
+const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+
+// POST /api/draft { client, campaign, lead_name, messages: [{ me, when, subject, step, text }] } -> { draft }
+// The draft may contain {calendly} and {first_name}; the phone fills those in, like in a template.
+async function draftReply(request, env, store) {
+  if (!env.AI) return json(500, { message: 'AI is not set up on the server (see README).' });
+  let b;
+  try { b = await request.json(); } catch { return json(400, { message: 'Invalid JSON' }); }
+  const client = normClient(str(b.client, 100));
+  const d = store ? await readReplies(store) : { templates: [], calendly: {}, ai: {} };
+
+  // Newest messages first until about 12,000 characters, then back in date order.
+  const convo = [];
+  let size = 0;
+  for (const m of (Array.isArray(b.messages) ? b.messages : []).slice(-20).reverse()) {
+    const who = m.me ? 'Us' + (m.step ? ` (campaign email, step ${str(m.step, 5)})` : '') : 'Lead';
+    const text = [who + ' · ' + str(m.when, 40).slice(0, 10), m.subject ? 'Subject: ' + str(m.subject, 300) : '', str(m.text, 3000)].filter(Boolean).join('\n');
+    if (size + text.length > 12000 && convo.length) break;
+    convo.unshift(text); size += text.length;
+  }
+  if (!convo.length) return json(400, { message: 'No messages to reply to' });
+
+  const notes = [['All clients', d.ai['']], [client, client && d.ai[client]]].filter(([, t]) => t && t.trim());
+  const tpls = d.templates.filter((t) => !t.client || t.client === client).slice(0, 10);
+  const hasLink = !!(d.calendly[client] || d.calendly['']);
+  const system = [
+    'You write email replies for a B2B cold-email outreach team. A lead answered our outreach; write our next email to them.',
+    'Rules:',
+    '- Output only the email body. No subject line, no "Here is a draft", no notes or options.',
+    '- Plain text, short (usually 2-5 sentences), friendly and direct, like a real person typing.',
+    '- Reply in the lead\'s language. Answer what they actually said or asked.',
+    '- Never invent facts, prices, results, guarantees or availability that are not in the instructions or the conversation.',
+    '- When it fits, move toward booking a call.',
+    hasLink
+      ? '- To share the booking link, write {calendly} exactly; it is replaced with the real link. Never write a URL yourself.'
+      : '- Do not include any links.',
+    '- You may write {first_name} for the lead\'s first name.',
+    '- Sign off the way our earlier emails did; if you cannot tell, leave the sign-off out.',
+    ...notes.map(([who, t]) => `\nInstructions (${who}) - follow these:\n${t}`),
+    tpls.length ? '\nReplies we often use. Match their style, and reuse one when it fits:\n' + tpls.map((t) => `--- ${t.name || 'Template'} ---\n${t.body}`).join('\n') : '',
+  ].join('\n');
+  const user = [
+    b.campaign ? 'Campaign: ' + str(b.campaign, 200) : '',
+    b.lead_name ? 'Lead\'s first name: ' + str(b.lead_name, 100) : '',
+    'Conversation, oldest first:\n\n' + convo.join('\n\n'),
+    '\nWrite our reply to the lead\'s last message.',
+  ].filter(Boolean).join('\n');
+
+  let r;
+  try {
+    r = await env.AI.run(AI_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 500 });
+  } catch (e) {
+    if (/neuron|4006|daily|allocation/i.test(e.message)) return json(429, { message: 'The free daily AI limit is used up. It resets at 00:00 UTC.' });
+    throw e;
+  }
+  let draft = String((r && (r.response ?? (r.choices && r.choices[0] && r.choices[0].message.content))) || '').trim();
+  draft = draft.replace(/^(here('s| is)[^\n]*:|subject:[^\n]*)\s*/i, '').replace(/^"([\s\S]*)"$/, '$1').trim();
+  if (!draft) return json(502, { message: 'The AI returned nothing. Try again.' });
+  return json(200, { draft });
 }
 
 function missingConfig(env) {
@@ -224,7 +294,7 @@ export async function handleApi(request, env, ip, store) {
         ...(failed ? { warning: 'One workspace could not be loaded: ' + ((await failed.res.json()).message || failed.res.status) } : {}) });
     }
 
-    if (/^\/api\/(replies|templates|calendly|hidden|followups)(\/|$)/.test(p)) {
+    if (/^\/api\/(replies|templates|calendly|hidden|followups|ai)(\/|$)/.test(p)) {
       const res = await handleReplies(request, method, p, store);
       if (res) return res;
     }
@@ -287,6 +357,8 @@ export async function handleApi(request, env, ip, store) {
         body: { workspace_id: ws.id, campaign_id: b.campaign_id, email: b.email, variables: { label: b.label || '' } },
       });
     }
+
+    if (method === 'POST' && p === '/api/draft') return draftReply(request, env, store);
 
     // POST /api/reply { reply_to_id, subject, from, to, body(html), cc? }
     if (method === 'POST' && p === '/api/reply') {

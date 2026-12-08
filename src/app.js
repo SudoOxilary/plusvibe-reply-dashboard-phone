@@ -156,14 +156,8 @@ async function handleReplies(request, method, p, store) {
     const id = str(b.id, 100);
     const due = str(b.due, 10);
     if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return json(400, { message: 'Pick a date' });
-    const t = obj(b.thread), lm = obj(t.latest_message);
-    const thread = {
-      thread_id: id, lead: str(t.lead, 300), campaign_id: str(t.campaign_id, 100), _ws: str(t._ws, 100),
-      eaccount: str(t.eaccount, 300), label: str(t.label, 100),
-      latest_message: { id: str(lm.id, 100), type: str(lm.type, 20), timestamp: str(lm.timestamp, 40), subject: str(lm.subject, 500),
-        preview: str(lm.preview, 500), from_address_email: str(lm.from_address_email, 300), from_address_json: Array.isArray(lm.from_address_json) ? lm.from_address_json.slice(0, 1) : [],
-        to_address_email_list: str(lm.to_address_email_list, 500) },
-    };
+    const thread = { ...obj(b.thread), thread_id: id };
+    if (due && JSON.stringify(thread).length > 20000) return json(400, { message: 'Thread too large to save' });
     return changeReplies(store, (d) => {
       if (due) d.followups[id] = { due, at: new Date().toISOString(), thread }; else delete d.followups[id];
       for (const [k, f] of Object.entries(d.followups)) if (!(Date.parse(f.due) > Date.now() - 30 * 86400e3)) delete d.followups[k];

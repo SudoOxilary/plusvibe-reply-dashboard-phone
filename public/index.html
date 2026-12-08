@@ -508,13 +508,12 @@ document.addEventListener('visibilitychange', autoCheck);
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
 const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
 const inClient = (t) => !state.client || threadClient(t) === state.client;
-// PlusVibe labels every thread; out-of-office and auto-replies are hidden unless toggled on.
+// PlusVibe labels every thread; out-of-office and auto-replies are never shown.
 const AUTO_LABELS = new Set(['OUT_OF_OFFICE', 'AUTOMATIC_REPLY']);
 // "NOT_INTERESTED" -> "Not interested"; WARM_FUP is PlusVibe's "warm follow-up".
 const labelText = (l) => l === 'WARM_FUP' ? 'Warm follow-up' : String(l).replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 const labelBadge = (t) => t.label ? `<span class="lbl ${esc(String(t.label).toUpperCase())}">${esc(labelText(t.label))}</span>` : '';
 const isAuto = (t) => AUTO_LABELS.has(String(t.label || '').toUpperCase());
-state.showAuto = localStorage.getItem('showAuto') === '1';
 // "Needs reply": the last message is theirs. "All": every thread.
 const inTabRaw = (t) => state.filter === 'all' || (t.latest_message || {}).type === 'received';
 // "Not interested" replies are hidden by default; the button next to the tabs shows them.
@@ -543,11 +542,11 @@ function allThreads() {
   const extra = Object.values(saved.followups).map((f) => f.thread).filter((t) => t && !have.has(t.thread_id));
   return [...state.threads, ...extra];
 }
-const inTabNormal = (t) => (state.showHidden || !isHidden(t)) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
+const inTabNormal = (t) => (state.showHidden || !isHidden(t)) && inTabRaw(t) && !isAuto(t) && (state.showNI || !isNotInterested(t));
 // Due follow-ups show in every tab; waiting ones only in the follow-ups list.
 const inTab = (t) => state.showFu ? isWaiting(t) : isDue(t) || (!isWaiting(t) && inTabNormal(t));
 function renderNiBtn() {
-  const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && inClient(t)).length;
+  const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && !isAuto(t) && inClient(t)).length;
   const b = $('#niBtn');
   b.textContent = state.showNI ? 'Hide not interested' : n ? `Show not interested (${n})` : '';
   b.classList.toggle('off', state.showNI);
@@ -584,11 +583,6 @@ $('#clients').addEventListener('click', (ev) => {
   localStorage.setItem('client', state.client);
   renderThreads();
 });
-function autoToggle() {
-  const n = state.threads.filter((t) => isAuto(t) && inTabRaw(t) && inClient(t)).length;
-  if (!n) return '';
-  return `<div class="more"><button id="autoBtn">${state.showAuto ? 'Hide' : 'Show'} ${n} out-of-office / auto ${n === 1 ? 'reply' : 'replies'}</button></div>`;
-}
 function renderThreads() {
   const box = $('#threads');
   renderClients(); renderNiBtn();
@@ -600,7 +594,7 @@ function renderThreads() {
   state.shown = shown;
   if (!shown.length) {
     box.innerHTML = `<div class="empty">${state.showFu ? 'No follow-ups waiting' : state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
-      + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
+      + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
     return;
   }
   box.innerHTML = shown.map((t, i) => {
@@ -612,15 +606,10 @@ function renderThreads() {
       <div class="subj">${fuBadge(t)}${labelBadge(t)}${esc(lm.subject)}</div>
       <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(unent(lm.preview))}</div>
     </button>`;
-  }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
+  }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '');
 }
 $('#threads').addEventListener('click', (ev) => {
   if (ev.target.closest('#moreBtn')) return loadThreads(true);
-  if (ev.target.closest('#autoBtn')) {
-    state.showAuto = !state.showAuto;
-    localStorage.setItem('showAuto', state.showAuto ? '1' : '');
-    return renderThreads();
-  }
   const row = ev.target.closest('.row');
   if (row) openThread(state.shown[row.dataset.i]);
 });

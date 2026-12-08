@@ -794,16 +794,15 @@ function renderMsgs() {
   }).join('');
   scrollMsgsToBottom();
 }
-// Back from settings returns to the conversation if one was open there.
 window.addEventListener('popstate', () => {
   $('#tplSheet').classList.remove('on'); $('#fuSheet').classList.remove('on');
   // Back from the AI instructions returns to wherever they were opened from (a conversation or Settings).
   if ($('#aiedit').classList.contains('on')) {
     saveAi(true);
-    if (history.state && history.state.v === 'thread') show('thread'); else { show('settings'); renderTplSettings(); }
+    if (aiFrom === 'thread') show('thread'); else { show('settings'); renderTplSettings(); }
     return;
   }
-  if ($('#settings').classList.contains('on') && state.current && history.state && history.state.v === 'thread') { show('thread'); return; }
+  if ($('#settings').classList.contains('on') && settingsFrom === 'thread') { show('thread'); return; }
   if (!$('#list').classList.contains('on')) { show('list'); renderThreads(); }
 });
 
@@ -1042,7 +1041,11 @@ $('#tplList').addEventListener('click', (ev) => {
 });
 
 // ---------- settings ----------
+// The screen Settings / the AI instructions were opened from, so Back returns there.
+let settingsFrom = 'list', aiFrom = 'settings';
+const onScreen = () => document.querySelector('.screen.on').id;
 function openSettings(client = '') {
+  settingsFrom = onScreen();
   closeTplForm();
   renderTplSettings(client);
   show('settings');
@@ -1062,6 +1065,7 @@ $('#calUrl').onchange = $('#calText').onchange = saveCalendly;
 // AI instructions open in their own full-screen editor. Saved with Save or when you go back.
 let aiClient = '';
 function openAiEdit(client) {
+  aiFrom = onScreen();
   aiClient = client;
   $('#aiSub').textContent = aiClient || 'All clients';
   $('#aiText').value = saved.ai[aiClient] || '';

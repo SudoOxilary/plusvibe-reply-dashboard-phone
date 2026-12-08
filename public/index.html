@@ -155,6 +155,7 @@
       <button class="chip" id="calBtn">+ Calendly</button>
       <button class="chip" id="tplBtn">Templates</button>
       <button class="chip" id="draftBtn">✨ Draft</button>
+      <button class="chip" id="aiSetBtn">⚙</button>
       <select class="chip" id="labelSel"></select>
       <span class="grow"></span>
       <button class="send" id="sendBtn">Send</button>
@@ -796,7 +797,12 @@ function renderMsgs() {
 // Back from settings returns to the conversation if one was open there.
 window.addEventListener('popstate', () => {
   $('#tplSheet').classList.remove('on'); $('#fuSheet').classList.remove('on');
-  if ($('#aiedit').classList.contains('on')) { show('settings'); renderTplSettings(); saveAi(true); return; }
+  // Back from the AI instructions returns to wherever they were opened from (a conversation or Settings).
+  if ($('#aiedit').classList.contains('on')) {
+    saveAi(true);
+    if (history.state && history.state.v === 'thread') show('thread'); else { show('settings'); renderTplSettings(); }
+    return;
+  }
   if ($('#settings').classList.contains('on') && state.current && history.state && history.state.v === 'thread') { show('thread'); return; }
   if (!$('#list').classList.contains('on')) { show('list'); renderThreads(); }
 });
@@ -1055,13 +1061,15 @@ async function saveCalendly() {
 $('#calUrl').onchange = $('#calText').onchange = saveCalendly;
 // AI instructions open in their own full-screen editor. Saved with Save or when you go back.
 let aiClient = '';
-$('#aiCard').onclick = () => {
-  aiClient = $('#tplClient').value;
+function openAiEdit(client) {
+  aiClient = client;
   $('#aiSub').textContent = aiClient || 'All clients';
   $('#aiText').value = saved.ai[aiClient] || '';
   show('aiedit'); history.pushState({ v: 'aiedit' }, '');
   if (!$('#aiText').value) $('#aiText').focus();
-};
+}
+$('#aiCard').onclick = () => openAiEdit($('#tplClient').value);
+$('#aiSetBtn').onclick = () => openAiEdit(currentClient());
 async function saveAi(quiet) {
   const client = aiClient, text = $('#aiText').value.trim();
   if (text === (saved.ai[client] || '')) { if (!quiet) toast('No changes'); return; }

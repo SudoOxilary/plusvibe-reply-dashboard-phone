@@ -229,7 +229,8 @@ async function draftReply(request, env, store) {
     throw e;
   }
   let draft = String((r && (r.response ?? (r.choices && r.choices[0] && r.choices[0].message.content))) || '').trim();
-  draft = draft.replace(/^(here('s| is)[^\n]*:|subject:[^\n]*)\s*/i, '').replace(/^"([\s\S]*)"$/, '$1').trim();
+  draft = draft.replace(/^(here('s| is)[^\n]*:|subject:[^\n]*)\s*/i, '').replace(/^"([\s\S]*)"$/, '$1')
+    .replace(/[ \t\u00a0]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim(); // no space-only lines or double blank lines
   if (!draft) return json(502, { message: 'The AI returned nothing. Try again.' });
   return json(200, { draft });
 }

@@ -81,6 +81,7 @@ async function readReplies(store) {
     calendly: d && typeof d.calendly === 'object' && d.calendly ? d.calendly : {},
     templates: d && Array.isArray(d.templates) ? d.templates : [],
     hidden: d && typeof d.hidden === 'object' && d.hidden ? d.hidden : {}, // { threadId: latest message time }
+    followups: d && typeof d.followups === 'object' && d.followups ? d.followups : {}, // { threadId: { due, at, thread } }
   };
 }
 
@@ -146,6 +147,29 @@ async function handleReplies(request, method, p, store) {
     });
   }
 
+  // PUT /api/followups { id, due: 'YYYY-MM-DD', thread } -> hide the thread until `due`; no `due` removes it.
+  // A copy of the thread is kept so it can come back even after it's older than the 7 days the inbox loads.
+  // Follow-ups more than 30 days past their date are dropped.
+  if (method === 'PUT' && p === '/api/followups') {
+    const b = await body();
+    const id = str(b.id, 100);
+    const due = str(b.due, 10);
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return json(400, { message: 'Pick a date' });
+    const t = b.thread && typeof b.thread === 'object' ? b.thread : {};
+    const lm = t.latest_message || {};
+    const thread = {
+      thread_id: id, lead: str(t.lead, 300), campaign_id: str(t.campaign_id, 100), _ws: str(t._ws, 100),
+      eaccount: str(t.eaccount, 300), label: str(t.label, 100),
+      latest_message: { id: str(lm.id, 100), type: str(lm.type, 20), timestamp: str(lm.timestamp, 40), subject: str(lm.subject, 500),
+        preview: str(lm.preview, 500), from_address_email: str(lm.from_address_email, 300), from_address_json: Array.isArray(lm.from_address_json) ? lm.from_address_json.slice(0, 1) : [],
+        to_address_email_list: str(lm.to_address_email_list, 500) },
+    };
+    return changeReplies(store, (d) => {
+      if (due) d.followups[id] = { due, at: new Date().toISOString(), thread }; else delete d.followups[id];
+      for (const [k, f] of Object.entries(d.followups)) if (!(Date.parse(f.due) > Date.now() - 30 * 86400e3)) delete d.followups[k];
+    });
+  }
+
   return null;
 }
 
@@ -200,7 +224,7 @@ export async function handleApi(request, env, ip, store) {
         ...(failed ? { warning: 'One workspace could not be loaded: ' + ((await failed.res.json()).message || failed.res.status) } : {}) });
     }
 
-    if (/^\/api\/(replies|templates|calendly|hidden)(\/|$)/.test(p)) {
+    if (/^\/api\/(replies|templates|calendly|hidden|followups)(\/|$)/.test(p)) {
       const res = await handleReplies(request, method, p, store);
       if (res) return res;
     }

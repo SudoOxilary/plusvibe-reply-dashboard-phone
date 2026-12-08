@@ -85,6 +85,8 @@
   .lbl.INTERESTED { background:#dcfce7; color:#166534; }
   .lbl.NOT_INTERESTED { background:#fee2e2; color:#991b1b; }
   .lbl.WARM_FUP { background:#fef3c7; color:#92400e; }
+  .lbl.FU { background:#ede9fe; color:#5b21b6; }
+  .fu-quick { display:flex; gap:8px; flex-wrap:wrap; }
   .msg .msubj { font-weight:600; margin-bottom:4px; white-space:normal; }
   .sheet-bg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:none; align-items:flex-end; z-index:10; }
   .sheet-bg.on { display:flex; }
@@ -126,6 +128,7 @@
     <button data-f="all">All</button>
     <button class="ni" id="niBtn"></button>
     <button class="ni" id="hiddenBtn"></button>
+    <button class="ni" id="fuListBtn"></button>
   </div>
   <div class="clients" id="clients"></div>
   <div class="scroll" id="threads"></div>
@@ -136,6 +139,7 @@
   <header>
     <button class="icon-btn" id="backBtn">‹ Back</button>
     <div class="titles"><h1 id="threadTitle"></h1><div class="sub" id="threadSub"></div></div>
+    <button class="icon-btn" id="fuBtn">Follow up</button>
     <button class="icon-btn" id="hideBtn">Hide</button>
   </header>
   <div class="scroll"><div class="msgs" id="msgs"></div></div>
@@ -203,6 +207,28 @@
 
 <!-- Template picker -->
 <div class="sheet-bg" id="tplSheet"><div class="sheet" id="tplSheetBody"></div></div>
+
+<!-- Follow-up picker -->
+<div class="sheet-bg" id="fuSheet"><div class="sheet">
+  <h3>Bring this back on…</h3>
+  <div class="field fu-quick">
+    <button class="chip" data-days="3">3 days</button>
+    <button class="chip" data-days="7">1 week</button>
+    <button class="chip" data-days="14">2 weeks</button>
+  </div>
+  <div class="field" style="padding-top:0">
+    <label for="fuDays">Or in this many days</label>
+    <input id="fuDays" type="number" min="1" inputmode="numeric" placeholder="e.g. 11">
+    <label for="fuDate" style="margin-top:10px">Or on this date</label>
+    <input id="fuDate" type="date">
+    <div class="bar">
+      <button class="chip" id="fuRemove">Remove follow-up</button>
+      <span class="grow"></span>
+      <button class="send" id="fuSave">Save</button>
+    </div>
+    <div class="hint" style="margin-top:8px">It leaves the inbox until then. If they reply first, it comes back straight away.</div>
+  </div>
+</div></div>
 
 <div class="toast" id="toast"></div>
 
@@ -473,7 +499,31 @@ const inTabRaw = (t) => state.filter === 'unread' ? t.is_unread : state.filter =
 const isNotInterested = (t) => String(t.label || '').toUpperCase() === 'NOT_INTERESTED';
 state.showNI = localStorage.getItem('showNI') === '1';
 const isHidden = (t) => saved.hidden[t.thread_id] === (t.latest_message || {}).timestamp;
-const inTab = (t) => (state.showHidden || !isHidden(t)) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
+// ---------- follow-ups ----------
+// A follow-up hides a thread until its date, then puts it back at the top of the inbox with a badge.
+// It ends early when a newer message arrives in the thread (they replied, or you did).
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => ymd(new Date());
+const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+const fmtDay = (s) => new Date(s + 'T00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const followup = (t) => { const f = saved.followups[t.thread_id]; return f && !(lt(t) > Date.parse(f.at)) ? f : null; };
+const isWaiting = (t) => { const f = followup(t); return !!f && f.due > today(); };
+const isDue = (t) => { const f = followup(t); return !!f && f.due <= today(); };
+const fuBadge = (t) => {
+  const f = followup(t);
+  if (!f) return '';
+  const txt = f.due > today() ? 'Follow up ' + fmtDay(f.due) : f.due === today() ? 'Follow up today' : 'Follow up (since ' + fmtDay(f.due) + ')';
+  return `<span class="lbl FU">${esc(txt)}</span>`;
+};
+// Loaded threads plus saved copies of follow-ups that are older than the 7 days the inbox loads.
+function allThreads() {
+  const have = new Set(state.threads.map((t) => t.thread_id));
+  const extra = Object.values(saved.followups).map((f) => f.thread).filter((t) => t && !have.has(t.thread_id));
+  return [...state.threads, ...extra];
+}
+const inTabNormal = (t) => (state.showHidden || !isHidden(t)) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (state.showNI || !isNotInterested(t));
+// Due follow-ups show in every tab; waiting ones only in the follow-ups list.
+const inTab = (t) => state.showFu ? isWaiting(t) : isDue(t) || (!isWaiting(t) && inTabNormal(t));
 function renderNiBtn() {
   const n = state.threads.filter((t) => isNotInterested(t) && inTabRaw(t) && (state.showAuto || !isAuto(t)) && (!state.client || threadClient(t) === state.client)).length;
   const b = $('#niBtn');
@@ -482,7 +532,11 @@ function renderNiBtn() {
   const h = state.threads.filter((t) => isHidden(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
   $('#hiddenBtn').textContent = state.showHidden ? 'Hide hidden' : h ? `Show hidden (${h})` : '';
   $('#hiddenBtn').classList.toggle('off', !!state.showHidden);
+  const w = allThreads().filter((t) => isWaiting(t) && (!state.client || threadClient(t) === state.client)).length;
+  $('#fuListBtn').textContent = state.showFu ? 'Back to inbox' : w ? `Follow-ups (${w})` : '';
+  $('#fuListBtn').classList.toggle('off', !!state.showFu);
 }
+$('#fuListBtn').onclick = () => { state.showFu = !state.showFu; renderThreads(); };
 $('#hiddenBtn').onclick = () => { state.showHidden = !state.showHidden; renderThreads(); };
 $('#niBtn').onclick = () => {
   state.showNI = !state.showNI;
@@ -491,7 +545,7 @@ $('#niBtn').onclick = () => {
 };
 function renderClients() {
   const counts = new Map();
-  const tabThreads = state.threads.filter(inTab);
+  const tabThreads = allThreads().filter(inTab);
   for (const t of tabThreads) { const c = threadClient(t); counts.set(c, (counts.get(c) || 0) + 1); }
   const names = [...counts.keys()].filter((c) => c !== 'other').sort();
   if (counts.has('other')) names.push('other');
@@ -517,19 +571,23 @@ function renderThreads() {
   const box = $('#threads');
   renderClients(); renderNiBtn();
   // One fetch ("all") serves every tab; the tabs just filter it here.
-  const shown = state.threads.map((t, i) => [t, i]).filter(([t]) => inTab(t) && (!state.client || threadClient(t) === state.client));
+  // Due follow-ups go first; the follow-ups list is soonest first.
+  const shown = allThreads().filter((t) => inTab(t) && (!state.client || threadClient(t) === state.client));
+  if (state.showFu) shown.sort((a, b) => followup(a).due.localeCompare(followup(b).due));
+  else shown.sort((a, b) => isDue(b) - isDue(a) || lt(b) - lt(a));
+  state.shown = shown;
   if (!shown.length) {
-    box.innerHTML = `<div class="empty">${state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
+    box.innerHTML = `<div class="empty">${state.showFu ? 'No follow-ups waiting' : state.client ? 'Nothing here for ' + esc(state.client === 'other' ? 'Other' : state.client) : 'Nothing here 🎉'}</div>`
       + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
     return;
   }
-  box.innerHTML = shown.map(([t, i]) => {
+  box.innerHTML = shown.map((t, i) => {
     const lm = t.latest_message || {};
     const who = lm.type === 'received' ? nameOf(lm.from_address_json, t.lead) : (t.lead || lm.to_address_email_list);
     return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">
       <div class="top"><span class="who">${esc((who || '(unknown)') + (state.client ? '' : ' - ' + threadClient(t)))}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
       ${t.campaign_id && campaignName(t.campaign_id) ? `<div class="camp">${esc(campaignName(t.campaign_id))}</div>` : ''}
-      <div class="subj">${labelBadge(t)}${esc(lm.subject)}</div>
+      <div class="subj">${fuBadge(t)}${labelBadge(t)}${esc(lm.subject)}</div>
       <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(unent(lm.preview))}</div>
     </button>`;
   }).join('') + (state.cursor ? '<div class="more"><button id="moreBtn">Load more</button></div>' : '') + autoToggle();
@@ -542,7 +600,7 @@ $('#threads').addEventListener('click', (ev) => {
     return renderThreads();
   }
   const row = ev.target.closest('.row');
-  if (row) openThread(state.threads[row.dataset.i]);
+  if (row) openThread(state.shown[row.dataset.i]);
 });
 document.querySelectorAll('.tabs button[data-f]').forEach((b) => b.addEventListener('click', () => {
   document.querySelectorAll('.tabs button[data-f]').forEach((x) => x.classList.toggle('on', x === b));
@@ -574,6 +632,7 @@ async function openThread(t) {
   $('#threadTitle').textContent = t.lead || lm.from_address_email || 'Conversation';
   renderThreadSub();
   $('#hideBtn').textContent = isHidden(t) ? 'Unhide' : 'Hide';
+  renderFuBtn();
   renderLabelSel();
   $('#msgs').innerHTML = '<div class="empty">Loading…</div>';
   $('#reply').value = localStorage.getItem('draft:' + t.thread_id) || '';
@@ -621,6 +680,46 @@ $('#hideBtn').onclick = async () => {
     history.back();
   } catch (e) { toast(e.message); }
 };
+// ---------- follow-up picker ----------
+function renderFuBtn() {
+  const f = state.current && followup(state.current);
+  $('#fuBtn').textContent = !f ? 'Follow up' : f.due > today() ? '⏰ ' + fmtDay(f.due) : '⏰ Due';
+}
+$('#fuBtn').onclick = () => {
+  const f = state.current && followup(state.current);
+  $('#fuDays').value = '';
+  $('#fuDate').value = f ? f.due : '';
+  $('#fuDate').min = inDays(1);
+  $('#fuRemove').hidden = !f;
+  $('#fuRemove').textContent = f && f.due <= today() ? 'Done, remove it' : 'Remove follow-up';
+  $('#fuSheet').classList.add('on');
+};
+// Typing days fills in the date, so you can see which day it lands on.
+$('#fuDays').addEventListener('input', () => { const n = parseInt($('#fuDays').value, 10); if (n > 0) $('#fuDate').value = inDays(n); });
+$('#fuDate').addEventListener('input', () => { $('#fuDays').value = ''; });
+async function setFollowup(due) {
+  const t = state.current;
+  if (!t) return;
+  $('#fuSheet').classList.remove('on');
+  try {
+    applyReplies(await api('/api/followups', { method: 'PUT', body: JSON.stringify({ id: t.thread_id, due, thread: due ? t : undefined }) }));
+    renderFuBtn();
+    toast(due ? 'Comes back ' + fmtDay(due) : 'Follow-up removed');
+    if (due) history.back();
+  } catch (e) { toast(e.message); }
+}
+$('#fuSheet').addEventListener('click', (ev) => {
+  if (ev.target === ev.currentTarget) return $('#fuSheet').classList.remove('on');
+  const q = ev.target.closest('[data-days]');
+  if (q) return setFollowup(inDays(+q.dataset.days));
+  if (ev.target.id === 'fuRemove') return setFollowup('');
+  if (ev.target.id === 'fuSave') {
+    const due = $('#fuDate').value;
+    if (!due || due <= today()) return toast('Pick a day after today');
+    setFollowup(due);
+  }
+});
+
 // ---------- label picker ----------
 // Changing the label sets it on the lead in PlusVibe, so label-triggered subsequences start.
 // Each workspace's labels are loaded once per app open.
@@ -687,7 +786,7 @@ function back() {
 $('#backBtn').onclick = () => history.back();
 // Back from settings returns to the conversation if one was open there.
 window.addEventListener('popstate', () => {
-  $('#tplSheet').classList.remove('on');
+  $('#tplSheet').classList.remove('on'); $('#fuSheet').classList.remove('on');
   if ($('#settings').classList.contains('on') && state.current && history.state && history.state.v === 'thread') { show('thread'); return; }
   if (!$('#list').classList.contains('on')) back();
 });
@@ -762,6 +861,8 @@ $('#sendBtn').onclick = async () => {
     toast('Sent ✓');
     state.emails.push({ from_address_email: from, timestamp_created: new Date().toISOString(), _html: toHtml(text).replace(/<br>/g, '\n') });
     renderMsgs();
+    // Replying ends a follow-up.
+    if (saved.followups[t.thread_id]) api('/api/followups', { method: 'PUT', body: JSON.stringify({ id: t.thread_id }) }).then(applyReplies).then(renderFuBtn).catch(() => {});
     // It's answered now, so drop it from "Needs reply".
     if (state.filter === 'received') state.threads = state.threads.filter((x) => x !== t);
   } catch (e) {
@@ -774,11 +875,11 @@ $('#sendBtn').onclick = async () => {
 // ---------- templates ----------
 // Saved on the server, shared by every device: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
 // client '' = all clients. A copy is kept on the device so it shows instantly and offline.
-let saved = { calendly: {}, templates: [], hidden: {} };
+let saved = { calendly: {}, templates: [], hidden: {}, followups: {} };
 try { saved = { ...saved, ...JSON.parse(localStorage.getItem('replies') || '{}') }; } catch {}
 const templates = () => saved.templates;
 function applyReplies(d) {
-  saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {} };
+  saved = { calendly: d.calendly || {}, templates: d.templates || [], hidden: d.hidden || {}, followups: d.followups || {} };
   renderThreads();
   localStorage.setItem('replies', JSON.stringify(saved));
   if ($('#settings').classList.contains('on') && $('#tplForm').hidden && document.activeElement?.tagName !== 'INPUT') renderTplSettings();

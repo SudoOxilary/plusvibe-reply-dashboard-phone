@@ -404,7 +404,7 @@ async function loadThreads(more = false) {
     for (let page = 0; page < 5; page++) {
       if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
       if (state.loadRun !== run) return;
-      const q = new URLSearchParams({ filter: 'all', since: cutoff });
+      const q = new URLSearchParams({ since: cutoff });
       if (cursor) q.set('cursor', cursor);
       const r = await api('/api/threads?' + q);
       if (state.loadRun !== run) return; // a newer load (refresh) took over
@@ -786,15 +786,6 @@ function applyReplies(d) {
 async function loadReplies() {
   try {
     applyReplies(await api('/api/replies'));
-    // Before syncing, templates and the Calendly link were saved on each device. Upload them once.
-    const oldTpl = JSON.parse(localStorage.getItem('templates') || '[]');
-    const oldCal = localStorage.getItem('calUrl');
-    if (oldTpl.length || oldCal) {
-      const calendly = oldCal ? { '': { url: oldCal, text: localStorage.getItem('calText') || '' } } : {};
-      applyReplies(await api('/api/replies/import', { method: 'POST', body: JSON.stringify({ templates: oldTpl, calendly }) }));
-      ['templates', 'calUrl', 'calText'].forEach((k) => localStorage.removeItem(k));
-      if (oldTpl.length) toast('Your templates are now synced across devices ✓');
-    }
   } catch (e) { if (!/password/i.test(e.message)) console.warn('replies:', e.message); }
 }
 // Pick up changes made on another device when the app comes back to the front.

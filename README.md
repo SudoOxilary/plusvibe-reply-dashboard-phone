@@ -9,7 +9,7 @@ A very simple phone web app for replying to your PlusVibe Unibox. Replies go out
 ### More than one workspace
 Put all the workspace IDs in `PLUSVIBE_WORKSPACE_ID`, separated by commas: `id1,id2,id3`. The app loads every workspace into one inbox, and replies are sent from the workspace the conversation is in. If a workspace needs its own API key, write it as `id2:its_api_key`. Workspaces without their own key use `PLUSVIBE_API_KEY`.
 
-## Host it on Cloudflare (free, recommended)
+## Host it on Cloudflare (free)
 One-time setup, about 5 minutes:
 ```bash
 npm install
@@ -24,14 +24,7 @@ You get a URL like `https://unibox-reply.<your-subdomain>.workers.dev`. Open it 
 
 After you change the code, run `npx wrangler deploy` again. Your secrets stay set.
 
-To test the Cloudflare version locally, put the three values in a `.dev.vars` file (same format as `.env`) and run `npx wrangler dev`.
-
-## Or run it with plain Node
-For your computer, a VPS, Render, Railway, and so on. Needs Node 18 or newer.
-```bash
-cp .env.example .env    # then fill in the 3 values
-node server.js          # open http://localhost:3000
-```
+To test the Cloudflare version locally, put the three values in a `.dev.vars` file (one `NAME=value` per line) and run `npx wrangler dev`.
 
 ## Using it
 - **Needs reply** lists conversations where the lead wrote last. **Unread** and **All** are the other tabs.
@@ -40,7 +33,7 @@ node server.js          # open http://localhost:3000
 - Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
 - **+ Calendly**: set a link in Settings (and optional link text). Any link works, not only Calendly. Set a default under "All clients", and a different one per client if you like. After that it's one tap, and it picks the conversation's client link.
 - Each conversation shows its campaign name and the campaign emails you sent the lead (dashed bubbles, with the step number), so you can see what they're replying to.
-- **Templates and links are synced**: they're saved on the server (Cloudflare KV, or `data/replies.json` with plain Node), so the phone and PC show the same ones. Templates saved on a device before syncing existed are uploaded the first time it opens the new version.
+- **Templates and links are synced**: they're saved on the server (Cloudflare KV), so the phone and PC show the same ones.
 - **Templates**: save replies per client in Settings. The client is the `[tag]` in the campaign name, e.g. `[scalingcontractors] Roofers US` belongs to `scalingcontractors`. In a conversation, **Templates** shows that client's templates plus any saved for "All clients". `{first_name}` and `{calendly}` are filled in when you insert one.
 - Unsent drafts are saved on the phone.
 

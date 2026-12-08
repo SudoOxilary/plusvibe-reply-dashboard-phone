@@ -1,7 +1,6 @@
-// Shared /api/* handler, written against standard Request/Response so it runs
-// both on Cloudflare Workers (src/worker.js) and in Node (server.js).
+// The /api/* handler, called by the Cloudflare Worker (src/worker.js).
 
-const DEFAULT_API_BASE = 'https://api.plusvibe.ai/api/v1';
+const API_BASE = 'https://api.plusvibe.ai/api/v1';
 
 // Brute-force brake. On Workers this is per-isolate memory: a speed bump, not a guarantee.
 const failures = new Map(); // ip -> { count, until }
@@ -50,7 +49,7 @@ function workspaces(env) {
 const pickWs = (env, id) => { const all = workspaces(env); return all.find((w) => w.id === id) || all[0]; };
 
 async function plusvibe(ws, env, method, apiPath, { query = {}, body } = {}) {
-  const url = new URL((env.PLUSVIBE_API_BASE || DEFAULT_API_BASE) + apiPath);
+  const url = new URL(API_BASE + apiPath);
   url.searchParams.set('workspace_id', ws.id);
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   const res = await fetch(url, {
@@ -71,7 +70,7 @@ async function plusvibe(ws, env, method, apiPath, { query = {}, body } = {}) {
 // ---------- saved replies (templates + Calendly links), shared by every device ----------
 // Shape: { calendly: { [client]: { url, text } }, templates: [{ id, client, name, body }] }
 // client '' = all clients (for Calendly: the default link).
-// `store` is { get(): string|null, put(string) }: Cloudflare KV on Workers, a JSON file in Node.
+// `store` is { get(): string|null, put(string) }: Cloudflare KV.
 const normClient = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
 const str = (v, max) => String(v ?? '').slice(0, max);
 
@@ -147,24 +146,10 @@ async function handleReplies(request, method, p, store) {
     });
   }
 
-  // POST /api/replies/import { templates, calendly } -> one-time upload of what a device had saved locally.
-  // Keeps what is already on the server; skips templates it already has.
-  if (method === 'POST' && p === '/api/replies/import') {
-    const b = await body();
-    return changeReplies(store, (d) => {
-      for (const t of Array.isArray(b.templates) ? b.templates.slice(0, 500) : []) {
-        const dup = d.templates.some((x) => x.id === t.id || (x.client === normClient(t.client) && x.body === t.body));
-        if (!dup) addTemplate(d, t);
-      }
-      for (const [client, c] of Object.entries(b.calendly || {})) {
-        if (!d.calendly[normClient(client)]) setCalendly(d, client, c);
-      }
-    });
-  }
   return null;
 }
 
-export function missingConfig(env) {
+function missingConfig(env) {
   const missing = ['PLUSVIBE_WORKSPACE_ID', 'APP_PASSWORD'].filter((k) => !env[k]);
   if (!env.PLUSVIBE_API_KEY && workspaces(env).some((w) => !w.key)) missing.unshift('PLUSVIBE_API_KEY');
   return missing;
@@ -184,20 +169,17 @@ export async function handleApi(request, env, ip, store) {
     const method = request.method;
     const ws = pickWs(env, url.searchParams.get('ws'));
 
-    // GET /api/threads?filter=received|all|unread&cursor=...&since=<ms>
+    // GET /api/threads?cursor=...&since=<ms>
     // Every workspace is fetched and merged into one list, newest first. Each thread gets
     // `_ws` (its workspace). The cursor is JSON { [workspace]: starting_after } for the
     // workspaces that have more; one stops paging once its page reaches threads older than `since`.
     if (method === 'GET' && p === '/api/threads') {
-      const filter = url.searchParams.get('filter') || 'received';
       const since = Number(url.searchParams.get('since')) || 0;
       let cursors = null;
       try { cursors = JSON.parse(url.searchParams.get('cursor') || 'null'); } catch {}
       const todo = workspaces(env).filter((w) => !cursors || cursors[w.id]);
       const pages = await Promise.all(todo.map(async (w) => {
         const query = { limit: 30, starting_after: cursors ? cursors[w.id] : '' };
-        if (filter === 'received') query.latest_message_type = 'received';
-        if (filter === 'unread') query.is_unread = 'true';
         const res = await plusvibe(w, env, 'GET', '/unibox/threads', { query });
         return { w, res, d: res.ok ? await res.json() : null };
       }));

@@ -3,9 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Stupid-simple phone web app for replying to the PlusVibe Unibox with real clickable links",
-  "main": "server.js",
   "scripts": {
-    "start": "node server.js",
     "dev:cf": "wrangler dev",
     "deploy": "wrangler deploy"
   },

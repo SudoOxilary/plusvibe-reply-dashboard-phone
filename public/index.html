@@ -8,8 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Unibox">
 <meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
-<link rel="apple-touch-icon" href="/icon-256.png">
+<link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
 <title>Unibox</title>
 <style>
   :root { --bg:#fff; --fg:#111; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --me:#eff6ff; --them:#f3f4f6; }
@@ -478,7 +477,7 @@ function renderThreads() {
     const lm = t.latest_message || {};
     const who = lm.type === 'received' ? nameOf(lm.from_address_json, t.lead) : (t.lead || lm.to_address_email_list);
     return `<button class="row ${t.is_unread ? 'unread' : ''}" data-i="${i}">
-      <div class="top"><span class="who">${esc(who || '(unknown)')}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
+      <div class="top"><span class="who">${esc((who || '(unknown)') + (state.client ? '' : ' - ' + threadClient(t)))}</span><span class="when">${esc(when(lm.timestamp))}</span></div>
       ${t.campaign_id && campaignName(t.campaign_id) ? `<div class="camp">${esc(campaignName(t.campaign_id))}</div>` : ''}
       <div class="subj">${labelBadge(t)}${esc(lm.subject)}</div>
       <div class="prev">${lm.type === 'sent' ? 'You: ' : ''}${esc(unent(lm.preview))}</div>

@@ -220,7 +220,7 @@
     <label for="fuDays">Or in this many days</label>
     <input id="fuDays" type="number" min="1" inputmode="numeric" placeholder="e.g. 11">
     <label for="fuDate" style="margin-top:10px">Or on this date</label>
-    <input id="fuDate" type="date">
+    <input id="fuDate" type="date" style="cursor:pointer">
     <div class="bar">
       <button class="chip" id="fuRemove">Remove follow-up</button>
       <span class="grow"></span>
@@ -697,6 +697,8 @@ $('#fuBtn').onclick = () => {
 // Typing days fills in the date, so you can see which day it lands on.
 $('#fuDays').addEventListener('input', () => { const n = parseInt($('#fuDays').value, 10); if (n > 0) $('#fuDate').value = inDays(n); });
 $('#fuDate').addEventListener('input', () => { $('#fuDays').value = ''; });
+// Tapping anywhere on the date box opens the calendar instead of typing.
+$('#fuDate').addEventListener('click', () => { try { $('#fuDate').showPicker(); } catch {} });
 async function setFollowup(due) {
   const t = state.current;
   if (!t) return;

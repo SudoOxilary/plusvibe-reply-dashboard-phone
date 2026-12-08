@@ -374,25 +374,25 @@ function allClients() {
 // To go easy on PlusVibe's rate limit, the inbox is kept on the phone and only topped up:
 // a refresh fetches the newest threads and stops at the first one already known and unchanged
 // (usually 1 request per workspace). A full reload only happens when the copy is over 2h old.
-// Opening the app within a minute of the last load uses the copy as is.
-const WINDOW_DAYS = 7, FULL_RELOAD_AFTER = 2 * 3600e3, SKIP_RELOAD_FOR = 60e3;
+// New messages are checked for on open, when the app comes back to the front, and every minute while it's open.
+const WINDOW_DAYS = 7, FULL_RELOAD_AFTER = 2 * 3600e3, AUTO_CHECK_EVERY = 60e3;
 const lt = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
-async function loadThreads(more = false, { auto = false } = {}) {
+async function loadThreads(more = false) {
   const box = $('#threads');
   const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
   let cached = [];
   try { cached = JSON.parse(localStorage.getItem('threads:all') || '[]'); } catch {}
   const age = Date.now() - (+localStorage.getItem('threadsAt') || 0);
-  const incremental = !more && cached.length > 0 && age < FULL_RELOAD_AFTER;
-  if (!more) {
+  // On first load show the saved copy right away; later checks top up what's on screen.
+  if (!more && !state.threads.length) {
     state.threads = cached;
     state.cursor = localStorage.getItem('threadsCursor') || null;
     if (cached.length) renderThreads(); else box.innerHTML = '<div class="empty">Loading…</div>';
-    if (auto && cached.length && Date.now() - (+localStorage.getItem('threadsCheckedAt') || 0) < SKIP_RELOAD_FOR) return;
   }
+  const incremental = !more && state.threads.length > 0 && age < FULL_RELOAD_AFTER;
   // Threads we already have, by id -> latest message time.
-  const known = new Map(cached.map((t) => [t.thread_id, lt(t)]));
-  const base = more ? state.threads : incremental ? cached : [];
+  const known = new Map(state.threads.map((t) => [t.thread_id, lt(t)]));
+  const base = more || incremental ? state.threads : [];
   const fetched = [];
   let cursor = more ? state.cursor : null;
   try {
@@ -413,7 +413,10 @@ async function loadThreads(more = false, { auto = false } = {}) {
         let next = {};
         try { next = JSON.parse(cursor); } catch {}
         for (const ws of Object.keys(next)) {
-          if (data.some((t) => t._ws === ws && known.get(t.thread_id) === lt(t))) delete next[ws];
+          const mine = data.filter((t) => t._ws === ws);
+          // Safety: only trust the shortcut when PlusVibe sent this page newest first; otherwise keep paging.
+          const ordered = mine.every((t, i) => i === 0 || lt(mine[i - 1]) >= lt(t));
+          if (ordered && mine.some((t) => known.get(t.thread_id) === lt(t))) delete next[ws];
         }
         cursor = Object.keys(next).length ? JSON.stringify(next) : null;
       }
@@ -430,7 +433,6 @@ async function loadThreads(more = false, { auto = false } = {}) {
     if (!more) {
       localStorage.setItem('threads:all', JSON.stringify(state.threads));
       if (!incremental) localStorage.setItem('threadsAt', String(Date.now())); // last full load
-      localStorage.setItem('threadsCheckedAt', String(Date.now()));
       if (state.cursor) localStorage.setItem('threadsCursor', state.cursor); else localStorage.removeItem('threadsCursor');
     }
     // A thread from a campaign we don't know yet means the cached campaign list is stale.
@@ -440,8 +442,20 @@ async function loadThreads(more = false, { auto = false } = {}) {
     }
   } catch (e) {
     if (state.threads.length) toast(e.message); else box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  } finally {
+    state.lastCheck = Date.now();
   }
 }
+// Speed to lead: check for new messages while the app is open and when it comes back to the front.
+// Skipped while the app is in the background, and right after another check.
+function autoCheck() {
+  if (document.hidden || !store.pw || !$('#list').classList.contains('on') && !$('#thread').classList.contains('on')) return;
+  if (Date.now() - (state.lastCheck || 0) < 15e3) return;
+  state.lastCheck = Date.now();
+  loadThreads();
+}
+setInterval(autoCheck, AUTO_CHECK_EVERY);
+document.addEventListener('visibilitychange', autoCheck);
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
 const threadClient = (t) => (t.campaign_id && clientOf(t.campaign_id)) || 'other';
 // PlusVibe labels every thread; out-of-office and auto-replies are hidden unless toggled on.
@@ -878,7 +892,7 @@ async function login() {
 $('#loginBtn').onclick = login;
 $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
-if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads(false, { auto: true })); loadReplies(); } else show('login');
+if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads()); loadReplies(); } else show('login');
 </script>
 </body>
 </html>

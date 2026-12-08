@@ -267,6 +267,21 @@ export async function handleApi(request, env, ip, store) {
       return plusvibe(ws, env, 'POST', `/unibox/threads/${m[1]}/mark-as-read`, { body: { workspace_id: ws.id } });
     }
 
+    // GET /api/labels -> the workspace's lead labels [{ key, name, ... }]
+    if (method === 'GET' && p === '/api/labels') {
+      return plusvibe(ws, env, 'GET', '/workspace-settings/lead-labels');
+    }
+
+    // POST /api/label { email, campaign_id, label } -> set the lead's label ('' removes it).
+    // Subsequences in PlusVibe that start on a label then pick the lead up.
+    if (method === 'POST' && p === '/api/label') {
+      const b = await request.json().catch(() => ({}));
+      if (!b.email) return json(400, { message: 'Missing email' });
+      return plusvibe(ws, env, 'POST', '/lead/data/update', {
+        body: { workspace_id: ws.id, campaign_id: b.campaign_id, email: b.email, variables: { label: b.label || '' } },
+      });
+    }
+
     // POST /api/reply { reply_to_id, subject, from, to, body(html), cc? }
     if (method === 'POST' && p === '/api/reply') {
       let b;

@@ -60,6 +60,8 @@
   .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
   .bar .grow { flex:1; }
   .chip { padding:8px 12px; border-radius:999px; border:1px solid var(--line); font-size:14px; }
+  select.chip { background:transparent; color:inherit; max-width:40%; }
+  select.chip option { background:var(--bg); }
   .send { padding:9px 20px; border-radius:999px; background:var(--accent); color:#fff; font-weight:600; }
   .send:disabled { opacity:.5; }
   .preview { font-size:13px; color:var(--muted); margin-top:6px; max-height:72px; overflow:auto; }
@@ -143,6 +145,7 @@
     <div class="bar">
       <button class="chip" id="calBtn">+ Calendly</button>
       <button class="chip" id="tplBtn">Templates</button>
+      <select class="chip" id="labelSel"></select>
       <span class="grow"></span>
       <button class="send" id="sendBtn">Send</button>
     </div>
@@ -571,6 +574,7 @@ async function openThread(t) {
   $('#threadTitle').textContent = t.lead || lm.from_address_email || 'Conversation';
   renderThreadSub();
   $('#hideBtn').textContent = isHidden(t) ? 'Unhide' : 'Hide';
+  renderLabelSel();
   $('#msgs').innerHTML = '<div class="empty">Loading…</div>';
   $('#reply').value = localStorage.getItem('draft:' + t.thread_id) || '';
   renderPreview();
@@ -616,6 +620,43 @@ $('#hideBtn').onclick = async () => {
     applyReplies(await api('/api/hidden', { method: 'PUT', body: JSON.stringify({ id: t.thread_id, at }) }));
     history.back();
   } catch (e) { toast(e.message); }
+};
+// ---------- label picker ----------
+// Changing the label sets it on the lead in PlusVibe, so label-triggered subsequences start.
+// Each workspace's labels are loaded once per app open.
+const labelLists = {}; // { workspace: [{ key, name }] }
+async function renderLabelSel() {
+  const t = state.current, sel = $('#labelSel');
+  const ws = (t && t._ws) || '';
+  const fill = (list) => {
+    const cur = String(t.label || '').toUpperCase();
+    const opts = list.some((l) => l.key === cur) || !cur ? list : [{ key: cur, name: labelText(cur) }, ...list];
+    sel.innerHTML = '<option value="">No label</option>' +
+      opts.map((l) => `<option value="${esc(l.key)}">${esc(l.name || labelText(l.key))}</option>`).join('');
+    sel.value = cur;
+  };
+  fill(labelLists[ws] || []);
+  if (!labelLists[ws]) {
+    try {
+      const d = await api('/api/labels' + wsQ(t));
+      labelLists[ws] = Array.isArray(d) ? d : d.data || [];
+    } catch (e) { toast('Could not load labels: ' + e.message); return; }
+    if (state.current === t) fill(labelLists[ws]);
+  }
+}
+$('#labelSel').onchange = async () => {
+  const t = state.current, sel = $('#labelSel');
+  const label = sel.value;
+  try {
+    await api('/api/label' + wsQ(t), { method: 'POST', body: JSON.stringify({ email: t.lead, campaign_id: t.campaign_id, label }) });
+    t.label = label;
+    localStorage.setItem('threads:all', JSON.stringify(state.threads));
+    renderThreadSub();
+    toast('Label set ✓');
+  } catch (e) {
+    toast('Failed: ' + e.message);
+    sel.value = String(t.label || '').toUpperCase();
+  }
 };
 function renderThreadSub() {
   const t = state.current;

@@ -276,7 +276,8 @@ async function api(path, opts = {}) {
 
 // ---------- text helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-const URL_RE = /\bhttps?:\/\/[^\s<>"')\]\uE000]+[^\s<>"')\].,;:!?\uE000]/g;
+// Links: http(s)://... or www.... (the www. ones get https:// added).
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"')\]\uE000]+[^\s<>"')\].,;:!?\uE000]/gi;
 
 // Turn typed text into email HTML: [text](url) and bare URLs become real <a> links.
 function toHtml(text) {
@@ -296,7 +297,8 @@ function autolink(s) {
   let out = '', last = 0, m;
   URL_RE.lastIndex = 0;
   while ((m = URL_RE.exec(s))) {
-    out += esc(s.slice(last, m.index)) + `<a href="${esc(m[0])}">${esc(m[0])}</a>`;
+    const href = /^www\./i.test(m[0]) ? 'https://' + m[0] : m[0];
+    out += esc(s.slice(last, m.index)) + `<a href="${esc(href)}">${esc(m[0])}</a>`;
     last = m.index + m[0].length;
   }
   return out + esc(s.slice(last));
@@ -816,7 +818,7 @@ function autosize() {
 function renderPreview() {
   autosize();
   const v = $('#reply').value;
-  $('#preview').innerHTML = /https?:\/\//.test(v) ? 'Preview: ' + toHtml(v) : '';
+  $('#preview').innerHTML = /https?:\/\/|www\./i.test(v) ? 'Preview: ' + toHtml(v) : '';
 }
 $('#reply').addEventListener('input', () => {
   if (state.current) localStorage.setItem('draft:' + state.current.thread_id, $('#reply').value);

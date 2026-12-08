@@ -32,6 +32,7 @@
   .tabs .ni { margin-left:auto; font-size:13px; color:var(--muted); white-space:nowrap; }
   .tabs .ni.off { color:#991b1b; border-color:#fca5a5; }
   .tabs .ni:empty { display:none; }
+  .tabs .ni:not(:empty) ~ .ni { margin-left:0; }
   .clients { display:flex; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
   .clients::-webkit-scrollbar { display:none; }
   .clients:empty { display:none; }
@@ -122,6 +123,7 @@
     <button data-f="unread">Unread</button>
     <button data-f="all">All</button>
     <button class="ni" id="niBtn"></button>
+    <button class="ni" id="hiddenBtn"></button>
   </div>
   <div class="clients" id="clients"></div>
   <div class="scroll" id="threads"></div>
@@ -435,7 +437,11 @@ function renderNiBtn() {
   const b = $('#niBtn');
   b.textContent = state.showNI ? 'Hide not interested' : n ? `Show not interested (${n})` : '';
   b.classList.toggle('off', state.showNI);
+  const h = state.threads.filter((t) => isHidden(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
+  $('#hiddenBtn').textContent = state.showHidden ? 'Hide hidden' : h ? `Show hidden (${h})` : '';
+  $('#hiddenBtn').classList.toggle('off', !!state.showHidden);
 }
+$('#hiddenBtn').onclick = () => { state.showHidden = !state.showHidden; renderThreads(); };
 $('#niBtn').onclick = () => {
   state.showNI = !state.showNI;
   localStorage.setItem('showNI', state.showNI ? '1' : '');
@@ -461,10 +467,9 @@ $('#clients').addEventListener('click', (ev) => {
   renderThreads();
 });
 function autoToggle() {
-  const count = (f) => state.threads.filter((t) => f(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
-  const n = count(isAuto), h = count(isHidden);
-  return (n ? `<div class="more"><button id="autoBtn">${state.showAuto ? 'Hide' : 'Show'} ${n} out-of-office / auto ${n === 1 ? 'reply' : 'replies'}</button></div>` : '')
-    + (h ? `<div class="more"><button id="hiddenBtn">${state.showHidden ? 'Hide' : 'Show'} hidden (${h})</button></div>` : '');
+  const n = state.threads.filter((t) => isAuto(t) && inTabRaw(t) && (!state.client || threadClient(t) === state.client)).length;
+  if (!n) return '';
+  return `<div class="more"><button id="autoBtn">${state.showAuto ? 'Hide' : 'Show'} ${n} out-of-office / auto ${n === 1 ? 'reply' : 'replies'}</button></div>`;
 }
 function renderThreads() {
   const box = $('#threads');
@@ -489,7 +494,6 @@ function renderThreads() {
 }
 $('#threads').addEventListener('click', (ev) => {
   if (ev.target.closest('#moreBtn')) return loadThreads(true);
-  if (ev.target.closest('#hiddenBtn')) { state.showHidden = !state.showHidden; return renderThreads(); }
   if (ev.target.closest('#autoBtn')) {
     state.showAuto = !state.showAuto;
     localStorage.setItem('showAuto', state.showAuto ? '1' : '');

@@ -197,7 +197,7 @@
   <div class="section">Reply templates</div>
   <div class="field" style="padding-bottom:0">
     <div class="hint">"All clients" templates show in every conversation.
-      In a template, {first_name} becomes the lead's first name and {calendly} the client's Calendly link.</div>
+      In a template, {first_name} becomes the lead's first name, {sender_first_name} yours and {calendly} the client's Calendly link.</div>
   </div>
   <div id="tplList"></div>
   <div class="field" id="tplForm" hidden>
@@ -922,8 +922,14 @@ function leadFirstName() {
   const name = lastReceived ? nameOf(lastReceived.from_address_json) : '';
   return name.trim().split(/\s+/)[0] || 'there';
 }
+// The sending mailbox's first name. PlusVibe puts it on every Unibox message.
+function senderFirstName() {
+  const e = state.emails.find((e) => e.eaccount_first_name) || [...state.emails].reverse().find((e) => isMine(e) && nameOf(e.from_address_json));
+  return e ? (e.eaccount_first_name || nameOf(e.from_address_json)).trim().split(/\s+/)[0] : '';
+}
 function fillTemplate(body) {
-  return body.replace(/\{first_name\}/gi, leadFirstName()).replace(/\{calendly\}/gi, calSnippet() || '{calendly}');
+  return body.replace(/\{first_name\}/gi, leadFirstName()).replace(/\{sender_first_name\}/gi, senderFirstName() || '{sender_first_name}')
+    .replace(/\{calendly\}/gi, calSnippet() || '{calendly}');
 }
 
 $('#tplBtn').onclick = () => {

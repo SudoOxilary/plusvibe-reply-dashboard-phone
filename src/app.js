@@ -177,7 +177,7 @@ async function handleReplies(request, method, p, store) {
 const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
 // POST /api/draft { client, campaign, lead_name, messages: [{ me, when, subject, step, text }] } -> { draft }
-// The draft may contain {calendly} and {first_name}; the phone fills those in, like in a template.
+// The draft may contain {calendly}, {first_name} and {sender_first_name}; the phone fills those in, like in a template.
 async function draftReply(request, env, store) {
   if (!env.AI) return json(500, { message: 'AI is not set up on the server (see README).' });
   const b = await readJson(request);
@@ -209,7 +209,7 @@ async function draftReply(request, env, store) {
     hasLink
       ? '- To share the booking link, write {calendly} exactly; it is replaced with the real link. Never write a URL yourself.'
       : '- Do not include any links.',
-    '- You may write {first_name} for the lead\'s first name.',
+    '- You may write {first_name} for the lead\'s first name and {sender_first_name} for our first name (e.g. in the sign-off).',
     '- Sign off the way our earlier emails did; if you cannot tell, leave the sign-off out.',
     ...notes.map(([who, t]) => `\nInstructions (${who}) - follow these:\n${t}`),
     tpls.length ? '\nReplies we often use. Match their style, and reuse one when it fits:\n' + tpls.map((t) => `--- ${t.name || 'Template'} ---\n${t.body}`).join('\n') : '',

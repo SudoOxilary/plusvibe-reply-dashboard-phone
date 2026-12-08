@@ -22,9 +22,10 @@
   a { color:var(--accent); }
   .screen { display:none; height:100%; flex-direction:column; }
   .screen.on { display:flex; }
-  header { display:flex; align-items:center; gap:8px; padding:12px 14px; padding-top:max(12px, env(safe-area-inset-top));
-    border-bottom:1px solid var(--line); }
+  header { display:flex; align-items:center; gap:8px; min-height:calc(56px + env(safe-area-inset-top)); padding:0 14px; padding-top:env(safe-area-inset-top);
+    border-bottom:1px solid var(--line); line-height:1.2; }
   header h1 { font-size:18px; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  header .icon-btn { line-height:1.2; }
   .icon-btn { padding:6px 10px; border-radius:8px; font-size:15px; color:var(--accent); }
   .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line); }
   .tabs button { padding:6px 12px; border-radius:999px; font-size:14px; border:1px solid var(--line); }

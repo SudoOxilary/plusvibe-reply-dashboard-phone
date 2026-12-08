@@ -35,7 +35,7 @@ node server.js          # open http://localhost:3000
 
 ## Using it
 - **Needs reply** lists conversations where the lead wrote last. **Unread** and **All** are the other tabs.
-- Under the tabs, **All clients** is the master inbox (every client together). Tap a client chip to see only that client's conversations. Each chip shows how many it has, and the app remembers your choice. Conversations from campaigns without a `[tag]` are under **Other**. The inbox only loads conversations from the last 7 days, to stay under PlusVibe's rate limit.
+- Under the tabs, **All clients** is the master inbox (every client together). Tap a client chip to see only that client's conversations. Each chip shows how many it has, and the app remembers your choice. Conversations from campaigns without a `[tag]` are under **Other**. The inbox only loads conversations from the last 7 days, to stay under PlusVibe's rate limit. To use even fewer API calls, the phone keeps a copy of the inbox and of the conversations you opened: a refresh only fetches what's new (a full reload happens every 2 hours), and reopening a conversation is free until a new message arrives in it.
 - Tap a conversation, type your reply, and tap **Send**.
 - Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
 - **+ Calendly**: set a link in Settings (and optional link text). Any link works, not only Calendly. Set a default under "All clients", and a different one per client if you like. After that it's one tap, and it picks the conversation's client link.

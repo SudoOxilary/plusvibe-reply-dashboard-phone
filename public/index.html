@@ -371,42 +371,67 @@ function allClients() {
 }
 
 // ---------- inbox ----------
-const WINDOW_DAYS = 7;
-async function loadThreads(more = false) {
+// To go easy on PlusVibe's rate limit, the inbox is kept on the phone and only topped up:
+// a refresh fetches the newest threads and stops at the first one already known and unchanged
+// (usually 1 request per workspace). A full reload only happens when the copy is over 2h old.
+// Opening the app within a minute of the last load uses the copy as is.
+const WINDOW_DAYS = 7, FULL_RELOAD_AFTER = 2 * 3600e3, SKIP_RELOAD_FOR = 60e3;
+const lt = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
+async function loadThreads(more = false, { auto = false } = {}) {
   const box = $('#threads');
-  // Show the last-seen inbox instantly (stale-while-revalidate); the first fresh page replaces it.
-  let stale = false;
+  const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
+  let cached = [];
+  try { cached = JSON.parse(localStorage.getItem('threads:all') || '[]'); } catch {}
+  const age = Date.now() - (+localStorage.getItem('threadsAt') || 0);
+  const incremental = !more && cached.length > 0 && age < FULL_RELOAD_AFTER;
   if (!more) {
-    state.cursor = null; state.threads = [];
-    try { state.threads = JSON.parse(localStorage.getItem('threads:all') || '[]'); } catch {}
-    stale = state.threads.length > 0;
-    if (stale) renderThreads(); else box.innerHTML = '<div class="empty">Loading…</div>';
+    state.threads = cached;
+    state.cursor = localStorage.getItem('threadsCursor') || null;
+    if (cached.length) renderThreads(); else box.innerHTML = '<div class="empty">Loading…</div>';
+    if (auto && cached.length && Date.now() - (+localStorage.getItem('threadsCheckedAt') || 0) < SKIP_RELOAD_FOR) return;
   }
+  // Threads we already have, by id -> latest message time.
+  const known = new Map(cached.map((t) => [t.thread_id, lt(t)]));
+  const base = more ? state.threads : incremental ? cached : [];
+  const fetched = [];
+  let cursor = more ? state.cursor : null;
   try {
-    // Only the last 7 days are loaded, to stay well under PlusVibe's rate limit.
-    // Threads come newest first, so paging stops at the first one older than that.
-    const filter = 'all', run = (state.loadRun = (state.loadRun || 0) + 1);
-    const cutoff = Date.now() - WINDOW_DAYS * 86400 * 1000;
+    // Only the last 7 days are loaded. Threads come newest first, so paging stops at the first one older than that.
+    const run = (state.loadRun = (state.loadRun || 0) + 1);
     for (let page = 0; page < 5; page++) {
       if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
       if (state.loadRun !== run) return;
-      const q = new URLSearchParams({ filter, since: cutoff });
-      if ((more || page > 0) && state.cursor) q.set('cursor', state.cursor);
+      const q = new URLSearchParams({ filter: 'all', since: cutoff });
+      if (cursor) q.set('cursor', cursor);
       const r = await api('/api/threads?' + q);
-      if (state.loadRun !== run) return; // a newer load (tab change or refresh) took over
+      if (state.loadRun !== run) return; // a newer load (refresh) took over
       const data = r.data || [];
-      const recent = data.filter((t) => { const ts = Date.parse((t.latest_message || {}).timestamp); return isNaN(ts) || ts >= cutoff; });
-      if (stale) { state.threads = []; stale = false; }
-      state.threads.push(...recent);
-      // Pages mix several workspaces, so keep the whole list newest first.
-      const lt = (t) => Date.parse((t.latest_message || {}).timestamp) || 0;
-      state.threads.sort((a, b) => lt(b) - lt(a));
-      if (!more) localStorage.setItem('threads:' + filter, JSON.stringify(state.threads));
-      // The server stops paging each workspace once it reaches threads older than the cutoff.
-      state.cursor = r.has_more ? r.next_starting_after : null;
+      fetched.push(...data);
+      cursor = r.has_more ? r.next_starting_after : null;
+      // Top-up: stop paging a workspace once it reaches a thread we already have, unchanged.
+      if (incremental && cursor) {
+        let next = {};
+        try { next = JSON.parse(cursor); } catch {}
+        for (const ws of Object.keys(next)) {
+          if (data.some((t) => t._ws === ws && known.get(t.thread_id) === lt(t))) delete next[ws];
+        }
+        cursor = Object.keys(next).length ? JSON.stringify(next) : null;
+      }
+      // Merge: fresh copies replace old ones; keep the whole list newest first.
+      const byId = new Map(base.map((t) => [t.thread_id, t]));
+      for (const t of fetched) byId.set(t.thread_id, t);
+      state.threads = [...byId.values()].filter((t) => { const ts = lt(t); return !ts || ts >= cutoff; }).sort((a, b) => lt(b) - lt(a));
+      // "Load more" keeps the cursor of the last full load; a top-up's cursor points at threads we already have.
+      if (!incremental) state.cursor = cursor;
       if (r.warning && page === 0 && !more) toast(r.warning);
       renderThreads();
-      if (!state.cursor) break;
+      if (!cursor) break;
+    }
+    if (!more) {
+      localStorage.setItem('threads:all', JSON.stringify(state.threads));
+      if (!incremental) localStorage.setItem('threadsAt', String(Date.now())); // last full load
+      localStorage.setItem('threadsCheckedAt', String(Date.now()));
+      if (state.cursor) localStorage.setItem('threadsCursor', state.cursor); else localStorage.removeItem('threadsCursor');
     }
     // A thread from a campaign we don't know yet means the cached campaign list is stale.
     if (!state.campaignsRechecked && state.threads.some((t) => t.campaign_id && !state.campaigns.has(t.campaign_id))) {
@@ -414,7 +439,7 @@ async function loadThreads(more = false) {
       loadCampaigns(true);
     }
   } catch (e) {
-    box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (state.threads.length) toast(e.message); else box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
 // Client of a thread; 'other' when its campaign has no client (or isn't known yet).
@@ -512,6 +537,19 @@ $('#refreshBtn').onclick = () => loadThreads();
 // ---------- conversation ----------
 // Which PlusVibe workspace a thread is in, for the server (it uses the first one when unknown).
 const wsQ = (t, sep = '?') => (t && t._ws ? sep + 'ws=' + encodeURIComponent(t._ws) : '');
+// Opened conversations are kept on the phone, so reopening one costs no API calls
+// until a new message arrives in it (its latest message time changes). The 30 most recent are kept.
+const convoKey = (t) => (t.latest_message || {}).timestamp || '';
+function convoCache() { try { return JSON.parse(localStorage.getItem('convos') || '{}'); } catch { return {}; } }
+function getConvo(t) { const c = convoCache()[t.thread_id]; return c && c.v === convoKey(t) ? c.emails : null; }
+function putConvo(t, emails) {
+  const all = convoCache();
+  if (emails) all[t.thread_id] = { v: convoKey(t), at: Date.now(), emails }; else delete all[t.thread_id];
+  const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 30);
+  for (let n = keep.length; n > 0; n = Math.floor(n / 2)) {
+    try { localStorage.setItem('convos', JSON.stringify(Object.fromEntries(keep.slice(0, n)))); return; } catch {} // phone storage full: keep fewer
+  }
+}
 async function openThread(t) {
   state.current = t; state.emails = [];
   const lm = t.latest_message || {};
@@ -523,7 +561,13 @@ async function openThread(t) {
   renderPreview();
   show('thread');
   history.pushState({ v: 'thread' }, '');
+  const cachedEmails = getConvo(t);
+  if (cachedEmails) {
+    state.emails = cachedEmails;
+    renderMsgs();
+  }
   try {
+    if (cachedEmails) throw 'cached';
     // The thread only holds Unibox messages; the original outreach comes from the campaign emails.
     const [r, ce] = await Promise.all([
       api('/api/thread/' + encodeURIComponent(t.thread_id) + wsQ(t)),
@@ -537,12 +581,14 @@ async function openThread(t) {
     if (state.current !== t) return;
     state.emails = [...camp, ...(r.data || [])].sort((a, b) => new Date(a.timestamp_created) - new Date(b.timestamp_created));
     renderMsgs();
-    if (t.is_unread) {
-      api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read' + wsQ(t), { method: 'POST' }).catch(() => {});
-      t.is_unread = false;
-    }
+    putConvo(t, state.emails);
   } catch (e) {
-    $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (e !== 'cached') { $('#msgs').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  }
+  if (t.is_unread) {
+    api('/api/thread/' + encodeURIComponent(t.thread_id) + '/read' + wsQ(t), { method: 'POST' }).catch(() => {});
+    t.is_unread = false;
+    localStorage.setItem('threads:all', JSON.stringify(state.threads));
   }
 }
 $('#hideBtn').onclick = async () => {
@@ -654,6 +700,7 @@ $('#sendBtn').onclick = async () => {
   try {
     await api('/api/reply' + wsQ(t), { method: 'POST', body: JSON.stringify({ reply_to_id: replyToId, subject, from, to, body: toHtml(text) }) });
     localStorage.removeItem('draft:' + t.thread_id);
+    putConvo(t, null); // it has a new message now, so fetch it fresh next time
     $('#reply').value = ''; renderPreview();
     toast('Sent ✓');
     state.emails.push({ from_address_email: from, timestamp_created: new Date().toISOString(), _html: toHtml(text).replace(/<br>/g, '\n') });
@@ -822,7 +869,8 @@ async function login() {
   $('#loginErr').textContent = '';
   try {
     show('list');
-    await api('/api/threads?filter=received'); // checks the password
+    // Checks the password without using PlusVibe's rate limit (any other error still means the password was right).
+    await api('/api/replies').catch((e) => { if (/password/i.test(e.message)) throw e; });
     await loadCampaigns();
     loadThreads(); loadReplies();
   } catch (e) { show('login'); $('#loginErr').textContent = e.message; }
@@ -830,7 +878,7 @@ async function login() {
 $('#loginBtn').onclick = login;
 $('#pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
 
-if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads()); loadReplies(); } else show('login');
+if (store.pw) { show('list'); loadCampaigns().then(() => loadThreads(false, { auto: true })); loadReplies(); } else show('login');
 </script>
 </body>
 </html>

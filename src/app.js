@@ -189,30 +189,31 @@ async function draftReply(request, env, store) {
   }
   if (!convo.length) return json(400, { message: 'No messages to reply to' });
 
-  const notes = [['All clients', d.ai['']], [client, client && d.ai[client]]].filter(([, t]) => t && t.trim());
+  // "All clients" instructions first, then this client's.
+  const notes = [d.ai[''], client && d.ai[client]].filter((t) => t && t.trim());
   const tpls = d.templates.filter((t) => !t.client || t.client === client).slice(0, 10);
   const hasLink = !!(d.calendly[client] || d.calendly['']);
   const system = [
-    'You write email replies for a B2B cold-email outreach team. A lead answered our outreach; write our next email to them.',
+    'You reply to emails from leads. Write our reply to the lead\'s last email.',
+    '',
     'Rules:',
-    '- Output only the email body. No subject line, no "Here is a draft", no notes or options.',
-    '- Plain text, short (usually 2-5 sentences), friendly and direct, like a real person typing.',
-    '- Reply in the lead\'s language. Answer what they actually said or asked.',
-    '- Never invent facts, prices, results, guarantees or availability that are not in the instructions or the conversation.',
-    '- When it fits, move toward booking a call.',
-    hasLink
-      ? '- To share the booking link, write {calendly} exactly; it is replaced with the real link. Never write a URL yourself.'
-      : '- Do not include any links.',
-    '- You may write {first_name} for the lead\'s first name and {sender_first_name} for our first name (e.g. in the sign-off).',
-    '- Sign off the way our earlier emails did; if you cannot tell, leave the sign-off out.',
-    ...notes.map(([who, t]) => `\nInstructions (${who}) - follow these:\n${t}`),
-    tpls.length ? '\nReplies we often use. Match their style, and reuse one when it fits:\n' + tpls.map((t) => `--- ${t.name || 'Template'} ---\n${t.body}`).join('\n') : '',
+    '- Write only the email. No subject line, no intro, no notes.',
+    '- Short: 2 to 4 sentences. Plain text. Sound like a real person.',
+    '- Use the same language as the lead.',
+    '- Answer what the lead said.',
+    '- Use only facts from the instructions or the emails. Never make anything up.',
+    '- If it fits, suggest a call.',
+    hasLink ? '- For the booking link, write {calendly}. Never write a URL.' : '- No links.',
+    '- Write {first_name} for the lead\'s name and {sender_first_name} for our name.',
+    '- Sign off like our earlier emails. If unsure, no sign-off.',
+    notes.length ? '\nInstructions:\n' + notes.join('\n') : '',
+    tpls.length ? '\nExample replies. Copy their style. Use one if it fits:\n' + tpls.map((t) => `--- ${t.name || 'Example'} ---\n${t.body}`).join('\n') : '',
   ].join('\n');
   const user = [
     b.campaign ? 'Campaign: ' + str(b.campaign, 200) : '',
     b.lead_name ? 'Lead\'s first name: ' + str(b.lead_name, 100) : '',
-    'Conversation, oldest first:\n\n' + convo.join('\n\n'),
-    '\nWrite our reply to the lead\'s last message.',
+    'Emails, oldest first:\n\n' + convo.join('\n\n'),
+    '\nWrite our reply to the lead\'s last email.',
   ].filter(Boolean).join('\n');
 
   let r;

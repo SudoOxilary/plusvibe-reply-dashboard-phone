@@ -169,6 +169,7 @@ async function handleReplies(request, method, p, store) {
 
 // ---------- AI drafts (Cloudflare Workers AI, free daily allowance) ----------
 const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const AI_TEMPERATURE = 0.3;
 
 // POST /api/draft { client, campaign, lead_name, messages: [{ me, when, subject, step, text }] } -> { draft }
 // The draft may contain {calendly}, {first_name} and {sender_first_name}; the phone fills those in, like in a template.
@@ -218,7 +219,7 @@ async function draftReply(request, env, store) {
 
   let r;
   try {
-    r = await env.AI.run(AI_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 500 });
+    r = await env.AI.run(AI_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 500, temperature: AI_TEMPERATURE });
   } catch (e) {
     if (/neuron|4006|daily|allocation/i.test(e.message)) return json(429, { message: 'The free daily AI limit is used up. It resets at 00:00 UTC.' });
     throw e;

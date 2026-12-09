@@ -168,7 +168,7 @@ async function handleReplies(request, method, p, store) {
 }
 
 // ---------- AI drafts (Cloudflare Workers AI, free daily allowance) ----------
-const AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+const AI_MODEL = '@cf/qwen/qwen3.8-27b';
 const AI_TEMPERATURE = 0.3;
 
 // POST /api/draft { client, campaign, lead_name, messages: [{ me, when, subject, step, text }] } -> { draft }
@@ -219,12 +219,13 @@ async function draftReply(request, env, store) {
 
   let r;
   try {
-    r = await env.AI.run(AI_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 500, temperature: AI_TEMPERATURE });
+    r = await env.AI.run(AI_MODEL, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 800, temperature: AI_TEMPERATURE, reasoning_effort: 'low' });
   } catch (e) {
     if (/neuron|4006|daily|allocation/i.test(e.message)) return json(429, { message: 'The free daily AI limit is used up. It resets at 00:00 UTC.' });
     throw e;
   }
   let draft = String((r && (r.response ?? (r.choices && r.choices[0] && r.choices[0].message.content))) || '').trim();
+  draft = draft.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
   draft = draft.replace(/^(here('s| is)[^\n]*:|subject:[^\n]*)\s*/i, '').replace(/^"([\s\S]*)"$/, '$1')
     // Every kind of line break becomes \n; every line loses its trailing whitespace (any Unicode space) and
     // invisible formatting characters (\p{Cf}: zero-width spaces, BOMs...), so a line that only looked empty is

@@ -447,6 +447,26 @@ async function loadThreads(more = false) {
   try {
     // Only the last 7 days are loaded. Threads come newest first, so paging stops at the first one older than that.
     const run = (state.loadRun = (state.loadRun || 0) + 1);
+    const startedAt = Date.now();
+    // A reply (sent here or in PlusVibe) doesn't move its thread up the list or change its time,
+    // so a top-up would never see it. Ask for the emails stored since the last check instead:
+    // replies you sent update their thread here, and the thread list is only fetched when a lead wrote.
+    if (incremental) {
+      const since = Math.max(+localStorage.getItem('changesAt') || 0, Date.now() - FULL_RELOAD_AFTER) - 120e3; // overlap: clocks differ
+      const c = await api('/api/changes?since=' + since);
+      if (state.loadRun !== run) return;
+      const latestIds = new Set(state.threads.map((t) => (t.latest_message || {}).id));
+      const news = (c.data || []).filter((e) => e.direction !== 'OUT' && !latestIds.has(e.id));
+      const byId = new Map(state.threads.map((t) => [t.thread_id, t]));
+      for (const e of c.data || []) {
+        const t = e.direction === 'OUT' && byId.get(e.thread_id), lm = t && t.latest_message;
+        if (!lm || String(e.id) <= String(lm.id || '')) continue; // ids grow with time
+        t.latest_message = { ...lm, id: e.id, type: 'sent', from_address_email: e.from_address_email, from_address_json: e.from_address_json,
+          to_address_email_list: e.to_address_email_list, to_address_json: e.to_address_json, subject: e.subject, preview: e.content_preview || '' };
+      }
+      localStorage.setItem('changesAt', String(startedAt));
+      if (!news.length && !c.has_more) { saveThreads(); renderThreads(); return; }
+    }
     for (let page = 0; page < 5; page++) {
       if (page > 0) await new Promise((r) => setTimeout(r, 400)); // pace the requests
       if (state.loadRun !== run) return;
@@ -481,7 +501,7 @@ async function loadThreads(more = false) {
     }
     if (!more) {
       saveThreads();
-      if (!incremental) localStorage.setItem('threadsAt', String(Date.now())); // last full load
+      if (!incremental) { localStorage.setItem('threadsAt', String(Date.now())); localStorage.setItem('changesAt', String(startedAt)); } // last full load
       if (state.cursor) localStorage.setItem('threadsCursor', state.cursor); else localStorage.removeItem('threadsCursor');
     }
     // A thread from a campaign we don't know yet means the cached campaign list is stale.
@@ -624,9 +644,9 @@ $('#refreshBtn').onclick = () => loadThreads();
 // Which PlusVibe workspace a thread is in, for the server (it uses the first one when unknown).
 const wsQ = (t, sep = '?') => (t && t._ws ? sep + 'ws=' + encodeURIComponent(t._ws) : '');
 // Opened conversations are kept on the phone, so reopening one costs no API calls
-// until a new message arrives in it (its latest message time changes). The 30 most recent are kept.
-// The 'v2' prefix invalidates conversations cached before campaign emails were filtered per campaign.
-const convoKey = (t) => 'v3:' + ((t.latest_message || {}).timestamp || '');
+// until a new message arrives in it (its latest message changes). The 30 most recent are kept.
+// The prefix invalidates conversations cached by older versions.
+const convoKey = (t) => 'v4:' + ((t.latest_message || {}).timestamp || '') + ':' + ((t.latest_message || {}).id || '');
 function convoCache() { try { return JSON.parse(localStorage.getItem('convos') || '{}'); } catch { return {}; } }
 function getConvo(t) { const c = convoCache()[t.thread_id]; return c && c.v === convoKey(t) && Date.now() - c.at < 2 * 3600e3 ? c.emails : null; } // subsequence sends don't change the thread, so refetch after 2 h
 function putConvo(t, emails) {
@@ -879,7 +899,8 @@ $('#sendBtn').onclick = async () => {
     // Replying ends a follow-up.
     if (saved.followups[t.thread_id]) api('/api/followups', { method: 'PUT', body: JSON.stringify({ id: t.thread_id }) }).then(applyReplies).then(renderFuBtn).catch(() => {});
     // It's answered now, so drop it from "Needs reply".
-    if (state.filter === 'received') state.threads = state.threads.filter((x) => x !== t);
+    t.latest_message = { ...lm, type: 'sent' };
+    saveThreads();
   } catch (e) {
     toast('Failed: ' + e.message);
   } finally {

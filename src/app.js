@@ -286,6 +286,31 @@ export async function handleApi(request, env, ip, store) {
         ...(failed ? { warning: 'One workspace could not be loaded: ' + ((await failed.res.json()).message || failed.res.status) } : {}) });
     }
 
+    // GET /api/changes?since=<ms> -> Unibox emails (lead replies and replies you sent, not campaign
+    // emails) stored since then, in every workspace, each tagged `_ws`. Sending a reply doesn't
+    // move a thread up the thread list, so this is how the inbox notices replies sent in PlusVibe.
+    // since_id takes an email id; one built from a time (seconds in hex, then zeros) means "after this time".
+    if (method === 'GET' && p === '/api/changes') {
+      const since = Number(url.searchParams.get('since')) || Date.now() - 3600e3;
+      const sinceId = Math.floor(since / 1000).toString(16).padStart(8, '0') + '0'.repeat(16);
+      const data = [];
+      let has_more = false, failed = null;
+      await Promise.all(workspaces(env).map(async (w) => {
+        let cursor = '';
+        for (let page = 0; page < 3; page++) {
+          const res = await plusvibe(w, env, 'GET', '/unibox/emails', { query: { since_id: sinceId, email_type: 'all', preview_only: 'true', starting_after: cursor } });
+          if (!res.ok) { failed = res; return; }
+          const d = await res.json();
+          for (const e of Array.isArray(d) ? d : d.data || []) data.push({ ...e, _ws: w.id });
+          if (!d.has_more || !d.next_starting_after) return;
+          cursor = d.next_starting_after;
+        }
+        has_more = true;
+      }));
+      if (failed) return failed;
+      return json(200, { data, has_more });
+    }
+
     if (/^\/api\/(replies|templates|calendly|hidden|followups|ai)(\/|$)/.test(p)) {
       const res = await handleReplies(request, method, p, store);
       if (res) return res;

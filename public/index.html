@@ -626,9 +626,9 @@ const wsQ = (t, sep = '?') => (t && t._ws ? sep + 'ws=' + encodeURIComponent(t._
 // Opened conversations are kept on the phone, so reopening one costs no API calls
 // until a new message arrives in it (its latest message time changes). The 30 most recent are kept.
 // The 'v2' prefix invalidates conversations cached before campaign emails were filtered per campaign.
-const convoKey = (t) => 'v2:' + ((t.latest_message || {}).timestamp || '');
+const convoKey = (t) => 'v3:' + ((t.latest_message || {}).timestamp || '');
 function convoCache() { try { return JSON.parse(localStorage.getItem('convos') || '{}'); } catch { return {}; } }
-function getConvo(t) { const c = convoCache()[t.thread_id]; return c && c.v === convoKey(t) ? c.emails : null; }
+function getConvo(t) { const c = convoCache()[t.thread_id]; return c && c.v === convoKey(t) && Date.now() - c.at < 2 * 3600e3 ? c.emails : null; } // subsequence sends don't change the thread, so refetch after 2 h
 function putConvo(t, emails) {
   const all = convoCache();
   if (emails) all[t.thread_id] = { v: convoKey(t), at: Date.now(), emails }; else delete all[t.thread_id];
@@ -661,8 +661,8 @@ async function openThread(t) {
       api('/api/thread/' + encodeURIComponent(t.thread_id) + wsQ(t)),
       t.lead ? api('/api/campaign-emails?lead=' + encodeURIComponent(t.lead) + wsQ(t, '&')).catch(() => ({ data: [] })) : { data: [] },
     ]);
-    // Campaign emails come per lead, so a lead in several campaigns returns all of them: keep only this thread's campaign.
-    const camp = (ce.data || []).filter((e) => e.sent_on && (!t.campaign_id || e.campaign_id === t.campaign_id)).map((e) => ({
+    // Campaign emails come per lead, so a lead in several campaigns returns all of them: keep this thread's campaign and its subsequences.
+    const camp = (ce.data || []).filter((e) => e.sent_on && (!t.campaign_id || e.campaign_id === t.campaign_id || e.parent_camp_id === t.campaign_id)).map((e) => ({
       _camp: true, id: e.id, campaign_id: e.campaign_id, step: e.current_step, subject: e.subject,
       from_address_email: e.eaccount, timestamp_created: e.sent_on,
       body: e.is_text ? { text: e.body } : { html: e.body },

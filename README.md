@@ -32,7 +32,7 @@ To test the Cloudflare version locally, put the three values in a `.dev.vars` fi
 - Tap a conversation, type your reply, and tap **Send**.
 - Links: any `https://...` you type becomes clickable. `[Book a call](https://calendly.com/you)` turns into a link that shows only the words "Book a call".
 - **+ Calendly**: set a link in Settings (and optional link text). Any link works, not only Calendly. Set a default under "All clients", and a different one per client if you like. After that it's one tap, and it picks the conversation's client link.
-- Each conversation shows its campaign name and the campaign emails you sent the lead (dashed bubbles, with the step number), so you can see what they're replying to.
+- Each conversation shows its campaign name and the campaign emails you sent the lead, including label-triggered subsequence follow-ups (dashed bubbles, with the step number), so you can see what they're replying to.
 - **Templates and links are synced**: they're saved on the server (Cloudflare KV), so the phone and PC show the same ones.
 - **Templates**: save replies per client in Settings. The client is the `[tag]` in the campaign name, e.g. `[scalingcontractors] Roofers US` belongs to `scalingcontractors`. In a conversation, **Templates** shows that client's templates plus any saved for "All clients". `{first_name}` (the lead), `{sender_first_name}` (the mailbox you send from) and `{calendly}` are filled in when you insert one.
 - Unsent drafts are saved on the phone.

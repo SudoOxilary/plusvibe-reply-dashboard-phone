@@ -7,8 +7,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       // Saved replies live in the REPLIES KV namespace (see wrangler.toml).
-      const store = env.REPLIES && { get: () => env.REPLIES.get('replies'), put: (v) => env.REPLIES.put('replies', v) };
-      return handleApi(request, env, request.headers.get('CF-Connecting-IP'), store);
+      return handleApi(request, env, request.headers.get('CF-Connecting-IP'), env.REPLIES);
     }
     return env.ASSETS.fetch(request);
   },

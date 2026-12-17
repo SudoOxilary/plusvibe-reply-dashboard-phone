@@ -17,7 +17,12 @@ id = "240a59329ad1469e814e5c81dbc41fce"
 [ai]
 binding = "AI"
 
+# Jack's login (secret JACK_PASSWORD) only sees this workspace.
+[vars]
+JACK_WORKSPACE_ID = "6aee24342337365b2a824812"
+
 # Secrets are NOT stored here. Set them with:
 #   npx wrangler secret put PLUSVIBE_API_KEY
 #   npx wrangler secret put PLUSVIBE_WORKSPACE_ID
 #   npx wrangler secret put APP_PASSWORD
+#   npx wrangler secret put JACK_PASSWORD

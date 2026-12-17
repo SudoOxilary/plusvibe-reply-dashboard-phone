@@ -9,6 +9,9 @@ A very simple phone web app for replying to your PlusVibe Unibox. Replies go out
 ### More than one workspace
 Put all the workspace IDs in `PLUSVIBE_WORKSPACE_ID`, separated by commas: `id1,id2,id3`. The app loads every workspace into one inbox, and replies are sent from the workspace the conversation is in. If a workspace needs its own API key, write it as `id2:its_api_key`. Workspaces without their own key use `PLUSVIBE_API_KEY`.
 
+### Jack's login
+Jack opens the same URL and logs in with `JACK_PASSWORD`. He only sees his own workspace (`JACK_WORKSPACE_ID` in `wrangler.toml`, which must also be in `PLUSVIBE_WORKSPACE_ID`), with his own templates, links, AI instructions, hidden conversations and follow-ups.
+
 ## Host it on Cloudflare (free)
 One-time setup, about 5 minutes:
 ```bash

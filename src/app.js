@@ -28,8 +28,9 @@ async function safeEqual(a, b) {
 async function checkAuth(request, env, ip) {
   const f = failures.get(ip);
   if (f && f.until > Date.now()) return 'locked';
-  const ok = await safeEqual(request.headers.get('x-app-password') || '', env.APP_PASSWORD);
-  if (ok) { failures.delete(ip); return 'ok'; }
+  const pw = request.headers.get('x-app-password') || '';
+  const user = (await safeEqual(pw, env.APP_PASSWORD)) ? 'ok' : env.JACK_PASSWORD && (await safeEqual(pw, env.JACK_PASSWORD)) ? 'jack' : '';
+  if (user) { failures.delete(ip); return user; }
   const count = (f ? f.count : 0) + 1;
   failures.set(ip, { count, until: count >= 5 ? Date.now() + 5 * 60 * 1000 : 0 });
   if (failures.size > 10000) failures.clear();
@@ -241,14 +242,23 @@ function missingConfig(env) {
   return missing;
 }
 
-export async function handleApi(request, env, ip, store) {
+export async function handleApi(request, env, ip, kv) {
   try {
     const missing = missingConfig(env);
     if (missing.length) return json(500, { message: 'Server not configured, missing: ' + missing.join(', ') });
 
     const auth = await checkAuth(request, env, ip || 'unknown');
     if (auth === 'locked') return json(429, { message: 'Too many wrong passwords. Wait 5 minutes.' });
-    if (auth !== 'ok') return json(401, { message: 'Wrong password' });
+    if (auth === 'bad') return json(401, { message: 'Wrong password' });
+
+    // Jack's login only ever gets his own workspace, and has its own saved settings.
+    if (auth === 'jack') {
+      const own = workspaces(env).find((w) => w.id === env.JACK_WORKSPACE_ID);
+      if (!own) return json(500, { message: 'Jack\'s workspace is not in PLUSVIBE_WORKSPACE_ID' });
+      env = { ...env, PLUSVIBE_WORKSPACE_ID: `${own.id}:${own.key}` };
+    }
+    const key = auth === 'jack' ? 'replies:jack' : 'replies';
+    const store = kv && { get: () => kv.get(key), put: (v) => kv.put(key, v) };
 
     const url = new URL(request.url);
     const p = url.pathname;

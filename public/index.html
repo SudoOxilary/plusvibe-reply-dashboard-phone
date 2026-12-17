@@ -1102,7 +1102,11 @@ async function saveAi(quiet) {
 }
 $('#aiSave').onclick = () => saveAi(false);
 ['#backBtn', '#settingsBack', '#aiBack'].forEach((id) => { $(id).onclick = () => history.back(); });
-$('#logoutBtn').onclick = () => { store.pw = ''; location.reload(); };
+// Clears everything cached (except unsent drafts), so the next login never sees this one's inbox.
+$('#logoutBtn').onclick = () => {
+  for (const k of Object.keys(localStorage)) if (!k.startsWith('draft:')) localStorage.removeItem(k);
+  location.reload();
+};
 
 // ---------- login ----------
 async function login() {
